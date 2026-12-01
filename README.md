@@ -19,12 +19,13 @@ being a controller.
 | RB | **Tap**: Enter · **Hold**: Right Ctrl |
 | + (Start) | Super (tap to open the overview, or hold with other buttons) |
 | D-pad | Arrow keys (repeat when held) |
-| Right trigger | Backspace (repeats when held) |
+| Right trigger | Left Ctrl (held while pulled) |
+| Click left stick (L3) | Esc |
 | Left trigger | Show / hide the on-screen keyboard (GNOME) |
 | Hold − (Select), press + (Start) | Turn Kything off / on |
 
-Combos work like a real keyboard: RB + X deletes a word, RB + D-pad jumps a
-word, + and LB together switch apps.
+Combos work like a real keyboard: right trigger + X deletes a word, right
+trigger + D-pad jumps a word, + and LB together switch apps.
 
 RB holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
@@ -94,7 +95,7 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `CURVE` | `2.2` | Higher = finer control for small stick movements |
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
 | `TAP_TIME` | `0.22` | RB released faster than this = Enter, otherwise Ctrl (seconds) |
-| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for X, the D-pad and the right trigger |
+| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for X and the D-pad |
 
 Button mappings are the `BUTTONS`, `KEYS`, `REPEAT_BUTTONS` and `DPAD` tables just below
 them, plus `TAP_HOLD` for the Enter/Ctrl button.

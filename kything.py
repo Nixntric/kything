@@ -5,7 +5,8 @@ Left stick moves the pointer, right stick scrolls.
 A = left click, B = right click, Y = Space, X = Backspace, LB = Tab,
 + (Start) = Super, LT = show/hide GNOME's on-screen keyboard,
 RB = tap for Enter, hold for Right Ctrl (push-to-talk for Charmspeak).
-D-pad = arrow keys, right trigger = Backspace (X, D-pad and RT repeat when held).
+L3 (click left stick) = Esc, right trigger = Left Ctrl (held while pulled).
+D-pad = arrow keys (X and D-pad repeat when held).
 Pauses itself while a Steam game is running; hold - (Select) and press +
 (Start) to toggle it by hand.
 Finds the first connected gamepad and reconnects if it's unplugged.
@@ -27,15 +28,16 @@ RATE = 125           # pointer updates per second
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
 REPEAT_DELAY = 0.4   # D-pad/trigger hold before repeating (s)
 REPEAT_EVERY = 0.06  # D-pad/trigger repeat interval (s)
-TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # right-trigger press/release thresholds (hysteresis)
-TRIGGER_KEY = e.KEY_BACKSPACE
+TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # trigger press/release thresholds (hysteresis)
+TRIGGER_KEY = e.KEY_LEFTCTRL  # right trigger: held while pulled
 TAP_TIME = 0.22     # RB released quicker than this (and alone) = Enter
 
 # Button codes follow the xpad driver (Xbox-layout pads, incl. 8BitDo in XInput mode):
 # BTN_SOUTH = A, BTN_EAST = B, BTN_NORTH = X, BTN_WEST = Y (the kernel's NORTH/WEST
 # names are swapped relative to the printed labels on these pads).
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}  # -> keyboard device
+KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB,
+        e.BTN_THUMBL: e.KEY_ESC}  # -> keyboard device
 REPEAT_BUTTONS = {e.BTN_NORTH: e.KEY_BACKSPACE}  # held = key repeat
 TAP_HOLD = e.BTN_TR  # RB: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
@@ -128,7 +130,7 @@ def release_all(ui, kb):
     for b in BUTTONS.values():
         ui.write(e.EV_KEY, b, 0)
     ui.syn()
-    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL]:
+    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL, TRIGGER_KEY]:
         kb.write(e.EV_KEY, k, 0)
     kb.syn()
 
@@ -149,6 +151,7 @@ def run(pad, ui, kb):
     rz = absinfo.get(e.ABS_RZ)
     lz = absinfo.get(e.ABS_Z)
     lt_down = False
+    rt_down = False
     th_down = None           # time RB went down (undecided tap/hold)
     th_ctrl = False          # RB is currently acting as Right Ctrl
 
@@ -211,13 +214,12 @@ def run(pad, ui, kb):
                     continue
                 if ev.type == e.EV_ABS and ev.code == e.ABS_RZ and rz:
                     t = (ev.value - rz.min) / (rz.max - rz.min)
-                    if t >= TRIGGER_ON and TRIGGER_KEY not in dpad_held:
-                        promote()  # RB held + trigger = Ctrl+Backspace (delete word)
+                    if t >= TRIGGER_ON and not rt_down:
+                        rt_down = True
                         tap(kb, TRIGGER_KEY, 1)
+                    elif t <= TRIGGER_OFF and rt_down:
+                        rt_down = False
                         tap(kb, TRIGGER_KEY, 0)
-                        dpad_held[TRIGGER_KEY] = time.monotonic() + REPEAT_DELAY
-                    elif t <= TRIGGER_OFF:
-                        dpad_held.pop(TRIGGER_KEY, None)
                     continue
                 if (ev.type == e.EV_KEY and ev.value == 1) or (
                         ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y) and ev.value):
@@ -261,6 +263,7 @@ def run(pad, ui, kb):
                 release_all(ui, kb)
                 dpad_held.clear()
                 th_down, th_ctrl = None, False
+                rt_down = False
             acc_x = acc_y = acc_wv = acc_wh = 0.0
             last = now
         if not active:
