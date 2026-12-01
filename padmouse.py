@@ -2,7 +2,7 @@
 """Gamepad -> mouse (+ a few keys).
 
 Left stick moves the pointer, right stick scrolls.
-A = left click, B = right click, Y = Super,
+A = left click, B = right click, Y = Super, RB = Space,
 X = tap for Enter, hold for Right Ctrl.
 D-pad = arrow keys, right trigger = Backspace (both repeat when held).
 Finds the first connected gamepad and reconnects if it's unplugged.
@@ -27,7 +27,7 @@ TRIGGER_KEY = e.KEY_BACKSPACE
 TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_LEFTMETA}  # -> keyboard device
+KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_TR: e.KEY_SPACE}  # -> keyboard device
 TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
 DPAD = {
