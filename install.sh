@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Padmouse installer. Safe to re-run.
+# Kything installer. Safe to re-run.
 #   ./install.sh                 install + start the service (+ GNOME extension if on GNOME)
 #   ./install.sh --no-extension  skip the on-screen-keyboard GNOME extension
 set -euo pipefail
@@ -26,7 +26,7 @@ if [ -w /dev/uinput ]; then
     echo "Already writable."
 else
     echo "Installing a udev rule so your user can create virtual input devices (asks for your password)."
-    pkexec sh -c "install -Dm644 '$APP/packaging/60-padmouse-uinput.rules' /etc/udev/rules.d/60-padmouse-uinput.rules &&
+    pkexec sh -c "install -Dm644 '$APP/packaging/60-kything-uinput.rules' /etc/udev/rules.d/60-kything-uinput.rules &&
                   udevadm control --reload && udevadm trigger --name-match=uinput"
     sleep 1
     [ -w /dev/uinput ] || echo "Still not writable; log out and back in, then re-run."
@@ -36,12 +36,12 @@ bold "systemd user service"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$UNIT_DIR"
 # replace (not write through) any old symlinked unit
-rm -f "$UNIT_DIR/padmouse.service"
-sed "s|@APP@|$APP|g" packaging/padmouse.service.in > "$UNIT_DIR/padmouse.service"
+rm -f "$UNIT_DIR/kything.service"
+sed "s|@APP@|$APP|g" packaging/kything.service.in > "$UNIT_DIR/kything.service"
 systemctl --user daemon-reload
-systemctl --user reenable padmouse.service
-systemctl --user restart padmouse.service
-echo "Running. Logs: journalctl --user -u padmouse -f"
+systemctl --user reenable kything.service
+systemctl --user restart kything.service
+echo "Running. Logs: journalctl --user -u kything -f"
 
 if [ "$EXT" = 1 ] && command -v gnome-extensions >/dev/null; then
     bold "GNOME extension (instant on-screen keyboard on LT)"
@@ -65,4 +65,4 @@ PY
 fi
 
 bold "Done"
-echo "Plug in a controller: left stick moves the pointer. Select+Start turns padmouse on/off."
+echo "Plug in a controller: left stick moves the pointer. Select+Start turns kything on/off."

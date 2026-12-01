@@ -108,14 +108,14 @@ def toggle_osk():
                              text=True, timeout=2).stdout.strip()
         new = "false" if cur == "true" else "true"
         subprocess.run(["gsettings", "set", *OSK_SCHEMA, new], timeout=2)
-        print("padmouse: screen keyboard", "on" if new == "true" else "off", flush=True)
+        print("kything: screen keyboard", "on" if new == "true" else "off", flush=True)
     except (OSError, subprocess.SubprocessError):
         pass
 
 
 def notify(msg):
     try:
-        subprocess.Popen(["notify-send", "-a", "Padmouse", "-t", "2000", "Padmouse", msg],
+        subprocess.Popen(["notify-send", "-a", "Kything", "-t", "2000", "Kything", msg],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
@@ -163,7 +163,7 @@ def run(pad, ui, kb):
     was_active = True
     dt = 1.0 / RATE
     last = time.monotonic()
-    print(f"padmouse: using {pad.name} ({pad.path})", flush=True)
+    print(f"kything: using {pad.name} ({pad.path})", flush=True)
     while True:
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
@@ -234,7 +234,7 @@ def run(pad, ui, kb):
             g = game_running()
             if g != in_game:
                 in_game = g
-                print("padmouse:", "game started, pausing" if g else "game ended, resuming",
+                print("kything:", "game started, pausing" if g else "game ended, resuming",
                       flush=True)
         active = not manual_off and not in_game
         if active != was_active:
@@ -306,23 +306,23 @@ def main():
         {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
          e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                     e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES]},
-        name="padmouse virtual mouse",
+        name="kything virtual mouse",
     )
     kb = evdev.UInput(
         {e.EV_KEY: sorted(set(
             list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, TRIGGER_KEY]
             # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
-            # as a keyboard (seat-user access) and ~/Apps/dictate accepts it as a
+            # as a keyboard (seat-user access) and Charmspeak (voice typing) accepts it as a
             # hotkey source (it wants RIGHTCTRL + KEY_A).
             + list(range(e.KEY_ESC, e.KEY_D + 1))))},
-        name="padmouse virtual keys",
+        name="kything virtual keys",
     )
     waiting = False
     while True:
         pad = find_pad()
         if pad is None:
             if not waiting:
-                print("padmouse: waiting for a controller...", flush=True)
+                print("kything: waiting for a controller...", flush=True)
                 waiting = True
             time.sleep(2)
             continue
@@ -330,7 +330,7 @@ def main():
         try:
             run(pad, ui, kb)
         except OSError:
-            print("padmouse: controller disconnected", flush=True)
+            print("kything: controller disconnected", flush=True)
             release_all(ui, kb)  # don't leave a button stuck down
             time.sleep(1)
 

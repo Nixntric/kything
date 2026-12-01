@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Removes the padmouse service, uinput rule and GNOME extension. Leaves this folder.
+# Removes the kything service, uinput rule and GNOME extension. Leaves this folder.
 set -uo pipefail
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-systemctl --user disable --now padmouse.service 2>/dev/null
-rm -f "$UNIT_DIR/padmouse.service"
+systemctl --user disable --now kything.service 2>/dev/null
+rm -f "$UNIT_DIR/kything.service"
 systemctl --user daemon-reload
 
 UUID=osk-follow-focus@nick.local
@@ -20,6 +20,6 @@ PY
 fi
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
 
-RULE=/etc/udev/rules.d/60-padmouse-uinput.rules
+RULE=/etc/udev/rules.d/60-kything-uinput.rules
 [ -e "$RULE" ] && pkexec rm -f "$RULE"
-echo "Padmouse uninstalled."
+echo "Kything uninstalled."

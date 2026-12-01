@@ -7,7 +7,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 //    Main.layoutManager.keyboardIndex, so the keyboard stays on the primary
 //    monitor. Keep that index pointed at the focused window's monitor.
 // 2. D-Bus org.nick.OskToggle.Toggle() shows/hides the keyboard right away
-//    (used by ~/Apps/padmouse on L2). The a11y "screen keyboard" setting is
+//    (used by ~/Apps/kything on L2). The a11y "screen keyboard" setting is
 //    only switched on while the keyboard is showing, so it never pops up on
 //    its own; when it hides (for any reason) the setting goes back off.
 const IFACE = `<node><interface name="org.nick.OskToggle">

@@ -1,9 +1,9 @@
 [Unit]
-Description=Padmouse: use a gamepad as mouse and keyboard
+Description=Kything: use a gamepad as mouse and keyboard
 After=graphical-session.target
 
 [Service]
-ExecStart=@APP@/.venv/bin/python @APP@/padmouse.py
+ExecStart=@APP@/.venv/bin/python @APP@/kything.py
 Restart=always
 RestartSec=3
 

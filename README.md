@@ -1,4 +1,4 @@
-# Padmouse
+# Kything
 
 Use a game controller as a mouse and keyboard on the Linux desktop. Handy
 from the couch, or anywhere a keyboard and mouse are awkward.
@@ -19,19 +19,19 @@ being a controller.
 | D-pad | Arrow keys (repeat when held) |
 | Right trigger | Backspace (repeats when held) |
 | Left trigger | Show / hide the on-screen keyboard (GNOME) |
-| Select + Start | Turn Padmouse off / on |
+| Select + Start | Turn Kything off / on |
 
 Combos work like a real keyboard: X + right trigger deletes a word, X + D-pad
 jumps a word, Y + LB switches apps.
 
 X holding as **Right Ctrl** makes it work as a push-to-talk key for
-[Dictate](https://github.com/Nixntric/dictate), so you can dictate from the couch too.
+[Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
 ## Install
 
 ```bash
-git clone https://github.com/Nixntric/padmouse.git ~/Apps/padmouse
-cd ~/Apps/padmouse
+git clone https://github.com/Nixntric/kything.git ~/Apps/kything
+cd ~/Apps/kything
 ./install.sh
 ```
 
@@ -39,9 +39,9 @@ The installer:
 
 1. Creates a Python venv with [`python-evdev`](https://python-evdev.readthedocs.io/).
 2. If your user can't write `/dev/uinput` yet, installs a small udev rule
-   (`/etc/udev/rules.d/60-padmouse-uinput.rules`), asking for your password.
+   (`/etc/udev/rules.d/60-kything-uinput.rules`), asking for your password.
    Steam and some other apps ship the same rule, so you may already have access.
-3. Installs and starts the `padmouse` systemd user service, so it runs at every login.
+3. Installs and starts the `kything` systemd user service, so it runs at every login.
 4. On GNOME, installs the bundled screen-keyboard extension (see below).
    Log out and back in once for GNOME to load it; skip it with `--no-extension`.
 
@@ -51,18 +51,18 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 
 ## How it works
 
-- Padmouse finds the first gamepad (anything with an A button and a left
+- Kything finds the first gamepad (anything with an A button and a left
   stick), reads it with evdev, and drives two virtual devices through
   `uinput`: a mouse and a keyboard. It reconnects automatically if the
   controller is unplugged or turns off.
 - The controller is **not** grabbed. Other apps still see it normally.
 - **Games:** once a second it checks for Steam's game launcher process
-  (`reaper SteamLaunch …`). While a game is running, Padmouse ignores the
+  (`reaper SteamLaunch …`). While a game is running, Kything ignores the
   controller and releases anything it was holding. For games launched outside
   Steam, use **Select + Start**.
 - The virtual keyboard advertises a standard set of keys (it only ever sends
   the mapped ones). That makes udev treat it as a real keyboard, so apps that
-  read keyboards directly, like Dictate's hotkey listener, accept it.
+  read keyboards directly, like Charmspeak's hotkey listener, accept it.
 
 ### On-screen keyboard extension
 
@@ -83,7 +83,7 @@ you click into a text field.
 
 ## Tuning
 
-Constants at the top of `padmouse.py`; run `systemctl --user restart padmouse` after editing:
+Constants at the top of `kything.py`; run `systemctl --user restart kything` after editing:
 
 | Constant | Default | Meaning |
 |---|---|---|
