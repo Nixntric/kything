@@ -3,7 +3,7 @@
 
 Left stick moves the pointer, right stick scrolls.
 A = left click, B = right click, Y = Super, RB = Space, LB = Tab,
-LT = toggle GNOME's on-screen keyboard,
+LT = show/hide GNOME's on-screen keyboard,
 X = tap for Enter, hold for Right Ctrl.
 D-pad = arrow keys, right trigger = Backspace (both repeat when held).
 Pauses itself while a Steam game is running; Select+Start toggles it by hand.
@@ -88,7 +88,18 @@ OSK_SCHEMA = ["org.gnome.desktop.a11y.applications", "screen-keyboard-enabled"]
 
 
 def toggle_osk():
-    """Flip GNOME's screen keyboard. When on, it pops up on text fields; off hides it."""
+    """Show/hide GNOME's screen keyboard right away via the osk-follow-focus@nick.local
+    shell extension. Without the extension, fall back to flipping the a11y setting
+    (keyboard then pops up on the next text field)."""
+    try:
+        r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.nick.OskToggle",
+                            "--object-path", "/org/nick/OskToggle",
+                            "--method", "org.nick.OskToggle.Toggle"],
+                           capture_output=True, timeout=2)
+        if r.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
     try:
         cur = subprocess.run(["gsettings", "get", *OSK_SCHEMA], capture_output=True,
                              text=True, timeout=2).stdout.strip()
