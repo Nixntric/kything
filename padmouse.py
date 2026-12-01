@@ -2,7 +2,8 @@
 """Gamepad -> mouse (+ a few keys).
 
 Left stick moves the pointer, right stick scrolls.
-A = left click, B = right click, Y = Super, RB = Space,
+A = left click, B = right click, Y = Super, RB = Space, LB = Tab,
+LT = toggle GNOME's on-screen keyboard,
 X = tap for Enter, hold for Right Ctrl.
 D-pad = arrow keys, right trigger = Backspace (both repeat when held).
 Pauses itself while a Steam game is running; Select+Start toggles it by hand.
@@ -30,7 +31,7 @@ TRIGGER_KEY = e.KEY_BACKSPACE
 TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_TR: e.KEY_SPACE}  # -> keyboard device
+KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_TR: e.KEY_SPACE, e.BTN_TL: e.KEY_TAB}  # -> keyboard device
 TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
 DPAD = {
@@ -83,6 +84,21 @@ def game_running():
     return False
 
 
+OSK_SCHEMA = ["org.gnome.desktop.a11y.applications", "screen-keyboard-enabled"]
+
+
+def toggle_osk():
+    """Flip GNOME's screen keyboard. When on, it pops up on text fields; off hides it."""
+    try:
+        cur = subprocess.run(["gsettings", "get", *OSK_SCHEMA], capture_output=True,
+                             text=True, timeout=2).stdout.strip()
+        new = "false" if cur == "true" else "true"
+        subprocess.run(["gsettings", "set", *OSK_SCHEMA, new], timeout=2)
+        print("padmouse: screen keyboard", "on" if new == "true" else "off", flush=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def notify(msg):
     try:
         subprocess.Popen(["notify-send", "-a", "Padmouse", "-t", "2000", "Padmouse", msg],
@@ -115,6 +131,8 @@ def run(pad, ui, kb):
     sent_wv = sent_wh = 0   # hi-res units since last full notch
     dpad_held = {}          # held repeating key -> next repeat time
     rz = absinfo.get(e.ABS_RZ)
+    lz = absinfo.get(e.ABS_Z)
+    lt_down = False
     x_down = None           # time X went down (undecided tap/hold)
     x_ctrl = False          # X is currently acting as Right Ctrl
 
@@ -158,6 +176,14 @@ def run(pad, ui, kb):
                             tap(kb, e.KEY_ENTER, 1)
                             tap(kb, e.KEY_ENTER, 0)
                         x_down, x_ctrl = None, False
+                    continue
+                if ev.type == e.EV_ABS and ev.code == e.ABS_Z and lz:
+                    t = (ev.value - lz.min) / (lz.max - lz.min)
+                    if t >= TRIGGER_ON and not lt_down:
+                        lt_down = True
+                        toggle_osk()
+                    elif t <= TRIGGER_OFF:
+                        lt_down = False
                     continue
                 if ev.type == e.EV_ABS and ev.code == e.ABS_RZ and rz:
                     t = (ev.value - rz.min) / (rz.max - rz.min)
