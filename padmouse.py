@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Gamepad -> mouse.
+"""Gamepad -> mouse (+ a few keys).
 
-Left stick moves the pointer, A = left click, B = right click.
+Left stick moves the pointer, right stick scrolls.
+A = left click, B = right click, Y = Super, X = Left Ctrl.
+D-pad: up/down = volume up/down, left/right = brightness down/up
+(held D-pad repeats).
 Finds the first connected gamepad and reconnects if it's unplugged.
 The controller is NOT grabbed, so games still see it normally.
 """
@@ -16,8 +19,19 @@ DEADZONE = 0.12      # fraction of full stick throw ignored around centre
 MAX_SPEED = 1400.0   # pixels/second at full deflection
 CURVE = 2.2          # >1 = finer control near centre
 RATE = 125           # pointer updates per second
+SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
+REPEAT_DELAY = 0.4   # D-pad hold before repeating (s)
+REPEAT_EVERY = 0.12  # D-pad repeat interval (s)
 
-BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}
+BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
+KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_NORTH: e.KEY_LEFTCTRL}  # -> keyboard device
+# (hat axis, direction) -> key
+DPAD = {
+    (e.ABS_HAT0Y, -1): e.KEY_VOLUMEUP,
+    (e.ABS_HAT0Y, 1): e.KEY_VOLUMEDOWN,
+    (e.ABS_HAT0X, -1): e.KEY_BRIGHTNESSDOWN,
+    (e.ABS_HAT0X, 1): e.KEY_BRIGHTNESSUP,
+}
 
 
 def find_pad():
@@ -47,11 +61,19 @@ def shape(x, y):
     return x / mag * scaled, y / mag * scaled
 
 
-def run(pad, ui):
+def tap(kb, key, value):
+    kb.write(e.EV_KEY, key, value)
+    kb.syn()
+
+
+def run(pad, ui, kb):
     absinfo = {c: i for c, i in pad.capabilities()[e.EV_ABS]}
-    sx = norm(absinfo[e.ABS_X].value, absinfo[e.ABS_X])
-    sy = norm(absinfo[e.ABS_Y].value, absinfo[e.ABS_Y])
+    stick = {c: norm(absinfo[c].value, absinfo[c])
+             for c in (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY) if c in absinfo}
     acc_x = acc_y = 0.0
+    acc_wv = acc_wh = 0.0   # hi-res wheel accumulators (120 = one notch)
+    sent_wv = sent_wh = 0   # hi-res units since last full notch
+    dpad_held = {}          # key -> next repeat time
     dt = 1.0 / RATE
     last = time.monotonic()
     print(f"padmouse: using {pad.name} ({pad.path})", flush=True)
@@ -59,19 +81,33 @@ def run(pad, ui):
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
             for ev in pad.read():
-                if ev.type == e.EV_ABS and ev.code == e.ABS_X:
-                    sx = norm(ev.value, absinfo[e.ABS_X])
-                elif ev.type == e.EV_ABS and ev.code == e.ABS_Y:
-                    sy = norm(ev.value, absinfo[e.ABS_Y])
+                if ev.type == e.EV_ABS and ev.code in stick:
+                    stick[ev.code] = norm(ev.value, absinfo[ev.code])
+                elif ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y):
+                    for d in (-1, 1):
+                        key = DPAD[(ev.code, d)]
+                        if ev.value == d and key not in dpad_held:
+                            tap(kb, key, 1)
+                            tap(kb, key, 0)
+                            dpad_held[key] = time.monotonic() + REPEAT_DELAY
+                        elif ev.value != d:
+                            dpad_held.pop(key, None)
                 elif ev.type == e.EV_KEY and ev.code in BUTTONS and ev.value in (0, 1):
                     ui.write(e.EV_KEY, BUTTONS[ev.code], ev.value)
                     ui.syn()
+                elif ev.type == e.EV_KEY and ev.code in KEYS and ev.value in (0, 1):
+                    tap(kb, KEYS[ev.code], ev.value)
         now = time.monotonic()
+        for key, due in list(dpad_held.items()):
+            if now >= due:
+                tap(kb, key, 1)
+                tap(kb, key, 0)
+                dpad_held[key] = now + REPEAT_EVERY
         if now - last < dt:
             continue
         step = now - last
         last = now
-        vx, vy = shape(sx, sy)
+        vx, vy = shape(stick[e.ABS_X], stick[e.ABS_Y])
         if vx or vy:
             acc_x += vx * MAX_SPEED * step
             acc_y += vy * MAX_SPEED * step
@@ -85,11 +121,44 @@ def run(pad, ui):
         else:
             acc_x = acc_y = 0.0
 
+        # right stick -> smooth (hi-res) scrolling; stick up = scroll up
+        hx, hy = shape(stick.get(e.ABS_RX, 0.0), stick.get(e.ABS_RY, 0.0))
+        if hx or hy:
+            acc_wv += -hy * SCROLL_SPEED * 120 * step
+            acc_wh += hx * SCROLL_SPEED * 120 * step
+            wv, wh = int(acc_wv), int(acc_wh)
+            acc_wv -= wv
+            acc_wh -= wh
+            if wv or wh:
+                if wv:
+                    ui.write(e.EV_REL, e.REL_WHEEL_HI_RES, wv)
+                    sent_wv += wv
+                    notches = int(sent_wv / 120)
+                    if notches:
+                        ui.write(e.EV_REL, e.REL_WHEEL, notches)
+                        sent_wv -= notches * 120
+                if wh:
+                    ui.write(e.EV_REL, e.REL_HWHEEL_HI_RES, wh)
+                    sent_wh += wh
+                    notches = int(sent_wh / 120)
+                    if notches:
+                        ui.write(e.EV_REL, e.REL_HWHEEL, notches)
+                        sent_wh -= notches * 120
+                ui.syn()
+        else:
+            acc_wv = acc_wh = 0.0
+
 
 def main():
     ui = evdev.UInput(
-        {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE], e.EV_REL: [e.REL_X, e.REL_Y]},
+        {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+         e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
+                    e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES]},
         name="padmouse virtual mouse",
+    )
+    kb = evdev.UInput(
+        {e.EV_KEY: list(KEYS.values()) + list(DPAD.values())},
+        name="padmouse virtual keys",
     )
     waiting = False
     while True:
@@ -102,12 +171,15 @@ def main():
             continue
         waiting = False
         try:
-            run(pad, ui)
+            run(pad, ui, kb)
         except OSError:
             print("padmouse: controller disconnected", flush=True)
             for b in BUTTONS.values():  # don't leave a button stuck down
                 ui.write(e.EV_KEY, b, 0)
             ui.syn()
+            for k in KEYS.values():
+                kb.write(e.EV_KEY, k, 0)
+            kb.syn()
             time.sleep(1)
 
 
