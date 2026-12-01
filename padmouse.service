@@ -1,0 +1,10 @@
+[Unit]
+Description=Gamepad left stick + A/B as mouse (~/Apps/padmouse)
+
+[Service]
+ExecStart=%h/Apps/padmouse/.venv/bin/python %h/Apps/padmouse/padmouse.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
