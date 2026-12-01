@@ -5,10 +5,13 @@ Left stick moves the pointer, right stick scrolls.
 A = left click, B = right click, Y = Super, RB = Space,
 X = tap for Enter, hold for Right Ctrl.
 D-pad = arrow keys, right trigger = Backspace (both repeat when held).
+Pauses itself while a Steam game is running; Select+Start toggles it by hand.
 Finds the first connected gamepad and reconnects if it's unplugged.
 The controller is NOT grabbed, so games still see it normally.
 """
+import os
 import select
+import subprocess
 import sys
 import time
 
@@ -65,6 +68,39 @@ def shape(x, y):
     return x / mag * scaled, y / mag * scaled
 
 
+def game_running():
+    """True while Steam has a game launched (its 'reaper SteamLaunch' wrapper)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if argv[0].endswith(b"reaper") and b"SteamLaunch" in argv[1:3]:
+            return True
+    return False
+
+
+def notify(msg):
+    try:
+        subprocess.Popen(["notify-send", "-a", "Padmouse", "-t", "2000", "Padmouse", msg],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def release_all(ui, kb):
+    """Make sure nothing we generated is left held down."""
+    for b in BUTTONS.values():
+        ui.write(e.EV_KEY, b, 0)
+    ui.syn()
+    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL]:
+        kb.write(e.EV_KEY, k, 0)
+    kb.syn()
+
+
 def tap(kb, key, value):
     kb.write(e.EV_KEY, key, value)
     kb.syn()
@@ -88,6 +124,11 @@ def run(pad, ui, kb):
         if x_down is not None and not x_ctrl:
             tap(kb, e.KEY_RIGHTCTRL, 1)
             x_ctrl = True
+    combo = {e.BTN_SELECT: False, e.BTN_START: False}
+    manual_off = False
+    in_game = game_running()
+    next_game_check = time.monotonic() + 1.0
+    was_active = True
     dt = 1.0 / RATE
     last = time.monotonic()
     print(f"padmouse: using {pad.name} ({pad.path})", flush=True)
@@ -95,6 +136,18 @@ def run(pad, ui, kb):
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
             for ev in pad.read():
+                if ev.type == e.EV_KEY and ev.code in combo:
+                    combo[ev.code] = ev.value != 0
+                    if ev.value == 1 and all(combo.values()):
+                        manual_off = not manual_off
+                        notify("Off: controller left alone" if manual_off
+                               else "On: controller drives the desktop")
+                    continue
+                if ev.type == e.EV_ABS and ev.code in stick:
+                    stick[ev.code] = norm(ev.value, absinfo[ev.code])
+                    continue
+                if not (was_active and not manual_off):
+                    continue
                 if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
                     if ev.value == 1:
                         x_down, x_ctrl = time.monotonic(), False
@@ -136,6 +189,24 @@ def run(pad, ui, kb):
                 elif ev.type == e.EV_KEY and ev.code in KEYS and ev.value in (0, 1):
                     tap(kb, KEYS[ev.code], ev.value)
         now = time.monotonic()
+        if now >= next_game_check:
+            next_game_check = now + 1.0
+            g = game_running()
+            if g != in_game:
+                in_game = g
+                print("padmouse:", "game started, pausing" if g else "game ended, resuming",
+                      flush=True)
+        active = not manual_off and not in_game
+        if active != was_active:
+            was_active = active
+            if not active:
+                release_all(ui, kb)
+                dpad_held.clear()
+                x_down, x_ctrl = None, False
+            acc_x = acc_y = acc_wv = acc_wh = 0.0
+            last = now
+        if not active:
+            continue
         if x_down is not None and now - x_down >= TAP_TIME:
             promote()
         for key, due in list(dpad_held.items()):
@@ -220,12 +291,7 @@ def main():
             run(pad, ui, kb)
         except OSError:
             print("padmouse: controller disconnected", flush=True)
-            for b in BUTTONS.values():  # don't leave a button stuck down
-                ui.write(e.EV_KEY, b, 0)
-            ui.syn()
-            for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL]:
-                kb.write(e.EV_KEY, k, 0)
-            kb.syn()
+            release_all(ui, kb)  # don't leave a button stuck down
             time.sleep(1)
 
 
