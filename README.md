@@ -13,18 +13,20 @@ being a controller.
 | Left stick | Move the pointer (dead zone and fine control near the centre) |
 | Right stick | Scroll, vertically and horizontally (smooth high-resolution scrolling) |
 | A / B | Left click / right click |
-| X | **Tap**: Enter · **Hold**: Right Ctrl |
-| Y | Super (tap to open the overview, or hold with other buttons) |
-| LB / RB | Tab / Space |
+| X | Backspace (repeats when held) |
+| Y | Space |
+| LB | Tab |
+| RB | **Tap**: Enter · **Hold**: Right Ctrl |
+| + (Start) | Super (tap to open the overview, or hold with other buttons) |
 | D-pad | Arrow keys (repeat when held) |
 | Right trigger | Backspace (repeats when held) |
 | Left trigger | Show / hide the on-screen keyboard (GNOME) |
-| Select + Start | Turn Kything off / on |
+| Hold − (Select), press + (Start) | Turn Kything off / on |
 
-Combos work like a real keyboard: X + right trigger deletes a word, X + D-pad
-jumps a word, Y + LB switches apps.
+Combos work like a real keyboard: RB + X deletes a word, RB + D-pad jumps a
+word, + and LB together switch apps.
 
-X holding as **Right Ctrl** makes it work as a push-to-talk key for
+RB holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
 ## Install
@@ -59,7 +61,7 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 - **Games:** once a second it checks for Steam's game launcher process
   (`reaper SteamLaunch …`). While a game is running, Kything ignores the
   controller and releases anything it was holding. For games launched outside
-  Steam, use **Select + Start**.
+  Steam, hold **−** and press **+**.
 - The virtual keyboard advertises a standard set of keys (it only ever sends
   the mapped ones). That makes udev treat it as a real keyboard, so apps that
   read keyboards directly, like Charmspeak's hotkey listener, accept it.
@@ -91,10 +93,11 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `DEADZONE` | `0.12` | Stick travel ignored around centre (0–1) |
 | `CURVE` | `2.2` | Higher = finer control for small stick movements |
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
-| `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
-| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the D-pad and right trigger |
+| `TAP_TIME` | `0.22` | RB released faster than this = Enter, otherwise Ctrl (seconds) |
+| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for X, the D-pad and the right trigger |
 
-Button mappings are the `BUTTONS`, `KEYS` and `DPAD` tables just below them.
+Button mappings are the `BUTTONS`, `KEYS`, `REPEAT_BUTTONS` and `DPAD` tables just below
+them, plus `TAP_HOLD` for the Enter/Ctrl button.
 
 ## Uninstall
 

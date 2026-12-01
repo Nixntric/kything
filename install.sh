@@ -65,4 +65,4 @@ PY
 fi
 
 bold "Done"
-echo "Plug in a controller: left stick moves the pointer. Select+Start turns kything on/off."
+echo "Plug in a controller: left stick moves the pointer. Hold − and press + to turn kything on/off."

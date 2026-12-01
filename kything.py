@@ -2,11 +2,12 @@
 """Gamepad -> mouse (+ a few keys).
 
 Left stick moves the pointer, right stick scrolls.
-A = left click, B = right click, Y = Super, RB = Space, LB = Tab,
-LT = show/hide GNOME's on-screen keyboard,
-X = tap for Enter, hold for Right Ctrl.
-D-pad = arrow keys, right trigger = Backspace (both repeat when held).
-Pauses itself while a Steam game is running; Select+Start toggles it by hand.
+A = left click, B = right click, Y = Space, X = Backspace, LB = Tab,
++ (Start) = Super, LT = show/hide GNOME's on-screen keyboard,
+RB = tap for Enter, hold for Right Ctrl (push-to-talk for Charmspeak).
+D-pad = arrow keys, right trigger = Backspace (X, D-pad and RT repeat when held).
+Pauses itself while a Steam game is running; hold - (Select) and press +
+(Start) to toggle it by hand.
 Finds the first connected gamepad and reconnects if it's unplugged.
 The controller is NOT grabbed, so games still see it normally.
 """
@@ -28,14 +29,15 @@ REPEAT_DELAY = 0.4   # D-pad/trigger hold before repeating (s)
 REPEAT_EVERY = 0.06  # D-pad/trigger repeat interval (s)
 TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # right-trigger press/release thresholds (hysteresis)
 TRIGGER_KEY = e.KEY_BACKSPACE
-TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
+TAP_TIME = 0.22     # RB released quicker than this (and alone) = Enter
 
 # Button codes follow the xpad driver (Xbox-layout pads, incl. 8BitDo in XInput mode):
 # BTN_SOUTH = A, BTN_EAST = B, BTN_NORTH = X, BTN_WEST = Y (the kernel's NORTH/WEST
 # names are swapped relative to the printed labels on these pads).
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_TR: e.KEY_SPACE, e.BTN_TL: e.KEY_TAB}  # -> keyboard device
-TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
+KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}  # -> keyboard device
+REPEAT_BUTTONS = {e.BTN_NORTH: e.KEY_BACKSPACE}  # held = key repeat
+TAP_HOLD = e.BTN_TR  # RB: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
 DPAD = {
     (e.ABS_HAT0Y, -1): e.KEY_UP,
@@ -147,16 +149,17 @@ def run(pad, ui, kb):
     rz = absinfo.get(e.ABS_RZ)
     lz = absinfo.get(e.ABS_Z)
     lt_down = False
-    x_down = None           # time X went down (undecided tap/hold)
-    x_ctrl = False          # X is currently acting as Right Ctrl
+    th_down = None           # time RB went down (undecided tap/hold)
+    th_ctrl = False          # RB is currently acting as Right Ctrl
 
     def promote():
-        """X is being held with something else -> it's Ctrl."""
-        nonlocal x_down, x_ctrl
-        if x_down is not None and not x_ctrl:
+        """RB is being held with something else -> it's Ctrl."""
+        nonlocal th_down, th_ctrl
+        if th_down is not None and not th_ctrl:
             tap(kb, e.KEY_RIGHTCTRL, 1)
-            x_ctrl = True
-    combo = {e.BTN_SELECT: False, e.BTN_START: False}
+            th_ctrl = True
+    select_down = False     # - (Select) held: + (Start) then toggles instead of Super
+    start_toggled = False
     manual_off = False
     in_game = game_running()
     next_game_check = time.monotonic() + 1.0
@@ -168,13 +171,20 @@ def run(pad, ui, kb):
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
             for ev in pad.read():
-                if ev.type == e.EV_KEY and ev.code in combo:
-                    combo[ev.code] = ev.value != 0
-                    if ev.value == 1 and all(combo.values()):
+                if ev.type == e.EV_KEY and ev.code == e.BTN_SELECT:
+                    select_down = ev.value != 0
+                    continue
+                if ev.type == e.EV_KEY and ev.code == e.BTN_START and ev.value in (0, 1):
+                    if ev.value == 1 and select_down:
+                        start_toggled = True
                         manual_off = not manual_off
                         notify("Off: controller left alone" if manual_off
                                else "On: controller drives the desktop")
-                    continue
+                        continue
+                    if ev.value == 0 and start_toggled:
+                        start_toggled = False
+                        continue
+                    # otherwise + is Super (KEYS, below)
                 if ev.type == e.EV_ABS and ev.code in stick:
                     stick[ev.code] = norm(ev.value, absinfo[ev.code])
                     continue
@@ -182,14 +192,14 @@ def run(pad, ui, kb):
                     continue
                 if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
                     if ev.value == 1:
-                        x_down, x_ctrl = time.monotonic(), False
-                    elif x_down is not None:
-                        if x_ctrl:
+                        th_down, th_ctrl = time.monotonic(), False
+                    elif th_down is not None:
+                        if th_ctrl:
                             tap(kb, e.KEY_RIGHTCTRL, 0)
                         else:
                             tap(kb, e.KEY_ENTER, 1)
                             tap(kb, e.KEY_ENTER, 0)
-                        x_down, x_ctrl = None, False
+                        th_down, th_ctrl = None, False
                     continue
                 if ev.type == e.EV_ABS and ev.code == e.ABS_Z and lz:
                     t = (ev.value - lz.min) / (lz.max - lz.min)
@@ -202,7 +212,7 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_ABS and ev.code == e.ABS_RZ and rz:
                     t = (ev.value - rz.min) / (rz.max - rz.min)
                     if t >= TRIGGER_ON and TRIGGER_KEY not in dpad_held:
-                        promote()  # X held + trigger = Ctrl+Backspace (delete word)
+                        promote()  # RB held + trigger = Ctrl+Backspace (delete word)
                         tap(kb, TRIGGER_KEY, 1)
                         tap(kb, TRIGGER_KEY, 0)
                         dpad_held[TRIGGER_KEY] = time.monotonic() + REPEAT_DELAY
@@ -228,6 +238,14 @@ def run(pad, ui, kb):
                     ui.syn()
                 elif ev.type == e.EV_KEY and ev.code in KEYS and ev.value in (0, 1):
                     tap(kb, KEYS[ev.code], ev.value)
+                elif ev.type == e.EV_KEY and ev.code in REPEAT_BUTTONS and ev.value in (0, 1):
+                    key = REPEAT_BUTTONS[ev.code]
+                    if ev.value == 1:
+                        tap(kb, key, 1)
+                        tap(kb, key, 0)
+                        dpad_held[key] = time.monotonic() + REPEAT_DELAY
+                    else:
+                        dpad_held.pop(key, None)
         now = time.monotonic()
         if now >= next_game_check:
             next_game_check = now + 1.0
@@ -242,12 +260,12 @@ def run(pad, ui, kb):
             if not active:
                 release_all(ui, kb)
                 dpad_held.clear()
-                x_down, x_ctrl = None, False
+                th_down, th_ctrl = None, False
             acc_x = acc_y = acc_wv = acc_wh = 0.0
             last = now
         if not active:
             continue
-        if x_down is not None and now - x_down >= TAP_TIME:
+        if th_down is not None and now - th_down >= TAP_TIME:
             promote()
         for key, due in list(dpad_held.items()):
             if now >= due:
