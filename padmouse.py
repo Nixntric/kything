@@ -16,7 +16,7 @@ import evdev
 from evdev import ecodes as e
 
 DEADZONE = 0.12      # fraction of full stick throw ignored around centre
-MAX_SPEED = 1400.0   # pixels/second at full deflection
+MAX_SPEED = 1900.0   # pixels/second at full deflection
 CURVE = 2.2          # >1 = finer control near centre
 RATE = 125           # pointer updates per second
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
