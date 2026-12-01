@@ -186,7 +186,12 @@ def main():
         name="padmouse virtual mouse",
     )
     kb = evdev.UInput(
-        {e.EV_KEY: list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER]},
+        {e.EV_KEY: sorted(set(
+            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER]
+            # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
+            # as a keyboard (seat-user access) and ~/Apps/dictate accepts it as a
+            # hotkey source (it wants RIGHTCTRL + KEY_A).
+            + list(range(e.KEY_ESC, e.KEY_D + 1))))},
         name="padmouse virtual keys",
     )
     waiting = False
