@@ -2,7 +2,8 @@
 """Gamepad -> mouse (+ a few keys).
 
 Left stick moves the pointer, right stick scrolls.
-A = left click, B = right click, Y = Super, X = Left Ctrl.
+A = left click, B = right click, Y = Super,
+X = tap for Enter, hold for Right Ctrl.
 D-pad: up/down = volume up/down, left/right = brightness down/up
 (held D-pad repeats).
 Finds the first connected gamepad and reconnects if it's unplugged.
@@ -22,9 +23,11 @@ RATE = 125           # pointer updates per second
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
 REPEAT_DELAY = 0.4   # D-pad hold before repeating (s)
 REPEAT_EVERY = 0.12  # D-pad repeat interval (s)
+TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_NORTH: e.KEY_LEFTCTRL}  # -> keyboard device
+KEYS = {e.BTN_WEST: e.KEY_LEFTMETA}  # -> keyboard device
+TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
 DPAD = {
     (e.ABS_HAT0Y, -1): e.KEY_VOLUMEUP,
@@ -74,6 +77,15 @@ def run(pad, ui, kb):
     acc_wv = acc_wh = 0.0   # hi-res wheel accumulators (120 = one notch)
     sent_wv = sent_wh = 0   # hi-res units since last full notch
     dpad_held = {}          # key -> next repeat time
+    x_down = None           # time X went down (undecided tap/hold)
+    x_ctrl = False          # X is currently acting as Right Ctrl
+
+    def promote():
+        """X is being held with something else -> it's Ctrl."""
+        nonlocal x_down, x_ctrl
+        if x_down is not None and not x_ctrl:
+            tap(kb, e.KEY_RIGHTCTRL, 1)
+            x_ctrl = True
     dt = 1.0 / RATE
     last = time.monotonic()
     print(f"padmouse: using {pad.name} ({pad.path})", flush=True)
@@ -81,6 +93,20 @@ def run(pad, ui, kb):
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
             for ev in pad.read():
+                if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
+                    if ev.value == 1:
+                        x_down, x_ctrl = time.monotonic(), False
+                    elif x_down is not None:
+                        if x_ctrl:
+                            tap(kb, e.KEY_RIGHTCTRL, 0)
+                        else:
+                            tap(kb, e.KEY_ENTER, 1)
+                            tap(kb, e.KEY_ENTER, 0)
+                        x_down, x_ctrl = None, False
+                    continue
+                if (ev.type == e.EV_KEY and ev.value == 1) or (
+                        ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y) and ev.value):
+                    promote()
                 if ev.type == e.EV_ABS and ev.code in stick:
                     stick[ev.code] = norm(ev.value, absinfo[ev.code])
                 elif ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y):
@@ -98,6 +124,8 @@ def run(pad, ui, kb):
                 elif ev.type == e.EV_KEY and ev.code in KEYS and ev.value in (0, 1):
                     tap(kb, KEYS[ev.code], ev.value)
         now = time.monotonic()
+        if x_down is not None and now - x_down >= TAP_TIME:
+            promote()
         for key, due in list(dpad_held.items()):
             if now >= due:
                 tap(kb, key, 1)
@@ -124,6 +152,7 @@ def run(pad, ui, kb):
         # right stick -> smooth (hi-res) scrolling; stick up = scroll up
         hx, hy = shape(stick.get(e.ABS_RX, 0.0), stick.get(e.ABS_RY, 0.0))
         if hx or hy:
+            promote()  # Ctrl+scroll = zoom
             acc_wv += -hy * SCROLL_SPEED * 120 * step
             acc_wh += hx * SCROLL_SPEED * 120 * step
             wv, wh = int(acc_wv), int(acc_wh)
@@ -157,7 +186,7 @@ def main():
         name="padmouse virtual mouse",
     )
     kb = evdev.UInput(
-        {e.EV_KEY: list(KEYS.values()) + list(DPAD.values())},
+        {e.EV_KEY: list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER]},
         name="padmouse virtual keys",
     )
     waiting = False
@@ -177,7 +206,7 @@ def main():
             for b in BUTTONS.values():  # don't leave a button stuck down
                 ui.write(e.EV_KEY, b, 0)
             ui.syn()
-            for k in KEYS.values():
+            for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL]:
                 kb.write(e.EV_KEY, k, 0)
             kb.syn()
             time.sleep(1)
