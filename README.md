@@ -13,21 +13,22 @@ being a controller.
 | Left stick | Move the pointer (dead zone and fine control near the centre) |
 | Right stick | Scroll, vertically and horizontally (smooth high-resolution scrolling) |
 | A / B | Left click / right click |
-| X | Backspace (repeats when held) |
+| X | **Tap**: Enter · **Hold**: Right Ctrl |
 | Y | Space |
 | LB | Tab |
-| RB | **Tap**: Enter · **Hold**: Right Ctrl |
+| RB | Open a new terminal running Claude Code (`claude`) |
 | + (Start) | Super (tap to open the overview, or hold with other buttons) |
+| − (Select) | Esc |
 | D-pad | Arrow keys (repeat when held) |
-| Right trigger | Left Ctrl (held while pulled) |
-| Click left stick (L3) | Esc |
-| Left trigger | Show / hide the on-screen keyboard (GNOME) |
-| Hold − (Select), press + (Start) | Turn Kything off / on |
+| Left trigger | Left Ctrl (held while pulled) |
+| Right trigger | Backspace (repeats when held) |
+| Click left stick (L3) | Show / hide the on-screen keyboard (GNOME) |
+| Hold − (Select), press + (Start) | Turn Kything off / on (no Esc is sent) |
 
-Combos work like a real keyboard: right trigger + X deletes a word, right
-trigger + D-pad jumps a word, + and LB together switch apps.
+Combos work like a real keyboard: left trigger + right trigger deletes a word,
+left trigger + D-pad jumps a word, + and LB together switch apps.
 
-RB holding as **Right Ctrl** makes it work as a push-to-talk key for
+X holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
 ## Install
@@ -73,14 +74,14 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 extension (GNOME 46–50) that does two things:
 
 - **Instant show/hide:** it exposes a D-Bus method
-  (`org.nick.OskToggle.Toggle`) that the left trigger calls. GNOME's own
+  (`org.nick.OskToggle.Toggle`) that clicking the left stick calls. GNOME's own
   keyboard otherwise only appears when an app asks for it, which many apps
   (browsers, for one) never do. The keyboard stays off at all other times, so
   it won't pop up on its own.
 - **Right monitor:** GNOME always opens the keyboard on the primary monitor.
   The extension moves it to the monitor of the window you're working in.
 
-Without the extension, the left trigger falls back to switching GNOME's
+Without the extension, clicking the left stick falls back to switching GNOME's
 screen-keyboard setting on and off; the keyboard then appears the next time
 you click into a text field.
 
@@ -94,11 +95,12 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `DEADZONE` | `0.12` | Stick travel ignored around centre (0–1) |
 | `CURVE` | `2.2` | Higher = finer control for small stick movements |
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
-| `TAP_TIME` | `0.22` | RB released faster than this = Enter, otherwise Ctrl (seconds) |
-| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for X and the D-pad |
+| `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
+| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the right trigger and the D-pad |
 
 Button mappings are the `BUTTONS`, `KEYS`, `REPEAT_BUTTONS` and `DPAD` tables just below
-them, plus `TAP_HOLD` for the Enter/Ctrl button.
+them, plus `TAP_HOLD` for the Enter/Ctrl button, `LT_KEY`/`RT_KEY` for the triggers,
+`SELECT_KEY`, `OSK_BUTTON`, and `MACRO_BUTTON`/`MACRO_CMD` for the RB launcher.
 
 ## Uninstall
 

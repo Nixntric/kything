@@ -2,11 +2,12 @@
 """Gamepad -> mouse (+ a few keys).
 
 Left stick moves the pointer, right stick scrolls.
-A = left click, B = right click, Y = Space, X = Backspace, LB = Tab,
-+ (Start) = Super, LT = show/hide GNOME's on-screen keyboard,
-RB = tap for Enter, hold for Right Ctrl (push-to-talk for Charmspeak).
-L3 (click left stick) = Esc, right trigger = Left Ctrl (held while pulled).
-D-pad = arrow keys (X and D-pad repeat when held).
+A = left click, B = right click, Y = Space, LB = Tab,
+X = tap for Enter, hold for Right Ctrl (push-to-talk for Charmspeak),
++ (Start) = Super, - (Select) = Esc, L3 (click left stick) = show/hide
+GNOME's on-screen keyboard, left trigger = Left Ctrl (held while pulled),
+right trigger = Backspace, RB = open a terminal running Claude Code.
+D-pad = arrow keys (right trigger and D-pad repeat when held).
 Pauses itself while a Steam game is running; hold - (Select) and press +
 (Start) to toggle it by hand.
 Finds the first connected gamepad and reconnects if it's unplugged.
@@ -29,17 +30,21 @@ SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
 REPEAT_DELAY = 0.4   # D-pad/trigger hold before repeating (s)
 REPEAT_EVERY = 0.06  # D-pad/trigger repeat interval (s)
 TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # trigger press/release thresholds (hysteresis)
-TRIGGER_KEY = e.KEY_LEFTCTRL  # right trigger: held while pulled
-TAP_TIME = 0.22     # RB released quicker than this (and alone) = Enter
+LT_KEY = e.KEY_LEFTCTRL     # left trigger: held while pulled
+RT_KEY = e.KEY_BACKSPACE    # right trigger: tap, repeats while held
+TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
 # Button codes follow the xpad driver (Xbox-layout pads, incl. 8BitDo in XInput mode):
 # BTN_SOUTH = A, BTN_EAST = B, BTN_NORTH = X, BTN_WEST = Y (the kernel's NORTH/WEST
 # names are swapped relative to the printed labels on these pads).
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
-KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB,
-        e.BTN_THUMBL: e.KEY_ESC}  # -> keyboard device
-REPEAT_BUTTONS = {e.BTN_NORTH: e.KEY_BACKSPACE}  # held = key repeat
-TAP_HOLD = e.BTN_TR  # RB: tap = Enter, hold = Right Ctrl
+KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}
+REPEAT_BUTTONS = {}  # button -> key, held = key repeat
+TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
+SELECT_KEY = e.KEY_ESC  # - (Select): sent on release, unless used for the toggle combo
+OSK_BUTTON = e.BTN_THUMBL  # L3: show/hide the screen keyboard
+MACRO_BUTTON = e.BTN_TR    # RB: open a terminal running Claude Code
+MACRO_CMD = ["gnome-terminal", "--window", "--", "bash", "-ic", "claude; exec bash"]
 # (hat axis, direction) -> key
 DPAD = {
     (e.ABS_HAT0Y, -1): e.KEY_UP,
@@ -117,6 +122,17 @@ def toggle_osk():
         pass
 
 
+def run_macro():
+    """Open a new terminal window with `claude` already running (same as typing
+    it and pressing Enter, but can't misfire into another window if the new
+    terminal doesn't get focus). Leaves a shell open when Claude exits."""
+    try:
+        subprocess.Popen(MACRO_CMD, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, cwd=os.path.expanduser("~"))
+    except OSError as err:
+        print("kything: macro failed:", err, flush=True)
+
+
 def notify(msg):
     try:
         subprocess.Popen(["notify-send", "-a", "Kything", "-t", "2000", "Kything", msg],
@@ -130,7 +146,7 @@ def release_all(ui, kb):
     for b in BUTTONS.values():
         ui.write(e.EV_KEY, b, 0)
     ui.syn()
-    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL, TRIGGER_KEY]:
+    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL, LT_KEY, RT_KEY, SELECT_KEY]:
         kb.write(e.EV_KEY, k, 0)
     kb.syn()
 
@@ -152,16 +168,17 @@ def run(pad, ui, kb):
     lz = absinfo.get(e.ABS_Z)
     lt_down = False
     rt_down = False
-    th_down = None           # time RB went down (undecided tap/hold)
-    th_ctrl = False          # RB is currently acting as Right Ctrl
+    th_down = None           # time X went down (undecided tap/hold)
+    th_ctrl = False          # X is currently acting as Right Ctrl
 
     def promote():
-        """RB is being held with something else -> it's Ctrl."""
+        """X is being held with something else -> it's Ctrl."""
         nonlocal th_down, th_ctrl
         if th_down is not None and not th_ctrl:
             tap(kb, e.KEY_RIGHTCTRL, 1)
             th_ctrl = True
     select_down = False     # - (Select) held: + (Start) then toggles instead of Super
+    select_used = False     # Start was pressed during this Select hold -> no Esc
     start_toggled = False
     manual_off = False
     in_game = game_running()
@@ -175,11 +192,18 @@ def run(pad, ui, kb):
         if r:
             for ev in pad.read():
                 if ev.type == e.EV_KEY and ev.code == e.BTN_SELECT:
-                    select_down = ev.value != 0
+                    if ev.value == 1:
+                        select_down, select_used = True, False
+                    elif ev.value == 0:
+                        select_down = False
+                        if not select_used and was_active and not manual_off:
+                            promote()
+                            tap(kb, SELECT_KEY, 1)
+                            tap(kb, SELECT_KEY, 0)
                     continue
                 if ev.type == e.EV_KEY and ev.code == e.BTN_START and ev.value in (0, 1):
                     if ev.value == 1 and select_down:
-                        start_toggled = True
+                        start_toggled = select_used = True
                         manual_off = not manual_off
                         notify("Off: controller left alone" if manual_off
                                else "On: controller drives the desktop")
@@ -208,18 +232,30 @@ def run(pad, ui, kb):
                     t = (ev.value - lz.min) / (lz.max - lz.min)
                     if t >= TRIGGER_ON and not lt_down:
                         lt_down = True
-                        toggle_osk()
-                    elif t <= TRIGGER_OFF:
+                        tap(kb, LT_KEY, 1)
+                    elif t <= TRIGGER_OFF and lt_down:
                         lt_down = False
+                        tap(kb, LT_KEY, 0)
                     continue
                 if ev.type == e.EV_ABS and ev.code == e.ABS_RZ and rz:
                     t = (ev.value - rz.min) / (rz.max - rz.min)
                     if t >= TRIGGER_ON and not rt_down:
                         rt_down = True
-                        tap(kb, TRIGGER_KEY, 1)
+                        promote()
+                        tap(kb, RT_KEY, 1)
+                        tap(kb, RT_KEY, 0)
+                        dpad_held[RT_KEY] = time.monotonic() + REPEAT_DELAY
                     elif t <= TRIGGER_OFF and rt_down:
                         rt_down = False
-                        tap(kb, TRIGGER_KEY, 0)
+                        dpad_held.pop(RT_KEY, None)
+                    continue
+                if ev.type == e.EV_KEY and ev.code == OSK_BUTTON:
+                    if ev.value == 1:
+                        toggle_osk()
+                    continue
+                if ev.type == e.EV_KEY and ev.code == MACRO_BUTTON:
+                    if ev.value == 1:
+                        run_macro()
                     continue
                 if (ev.type == e.EV_KEY and ev.value == 1) or (
                         ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y) and ev.value):
@@ -263,7 +299,7 @@ def run(pad, ui, kb):
                 release_all(ui, kb)
                 dpad_held.clear()
                 th_down, th_ctrl = None, False
-                rt_down = False
+                rt_down = lt_down = False
             acc_x = acc_y = acc_wv = acc_wh = 0.0
             last = now
         if not active:
@@ -331,7 +367,7 @@ def main():
     )
     kb = evdev.UInput(
         {e.EV_KEY: sorted(set(
-            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, TRIGGER_KEY]
+            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, LT_KEY, RT_KEY, SELECT_KEY]
             # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
             # as a keyboard (seat-user access) and Charmspeak (voice typing) accepts it as a
             # hotkey source (it wants RIGHTCTRL + KEY_A).
