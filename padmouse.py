@@ -4,8 +4,7 @@
 Left stick moves the pointer, right stick scrolls.
 A = left click, B = right click, Y = Super,
 X = tap for Enter, hold for Right Ctrl.
-D-pad: up/down = volume up/down, left/right = brightness down/up
-(held D-pad repeats).
+D-pad = arrow keys, right trigger = Backspace (both repeat when held).
 Finds the first connected gamepad and reconnects if it's unplugged.
 The controller is NOT grabbed, so games still see it normally.
 """
@@ -21,8 +20,10 @@ MAX_SPEED = 1400.0   # pixels/second at full deflection
 CURVE = 2.2          # >1 = finer control near centre
 RATE = 125           # pointer updates per second
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
-REPEAT_DELAY = 0.4   # D-pad hold before repeating (s)
-REPEAT_EVERY = 0.12  # D-pad repeat interval (s)
+REPEAT_DELAY = 0.4   # D-pad/trigger hold before repeating (s)
+REPEAT_EVERY = 0.06  # D-pad/trigger repeat interval (s)
+TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # right-trigger press/release thresholds (hysteresis)
+TRIGGER_KEY = e.KEY_BACKSPACE
 TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
@@ -30,10 +31,10 @@ KEYS = {e.BTN_WEST: e.KEY_LEFTMETA}  # -> keyboard device
 TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
 # (hat axis, direction) -> key
 DPAD = {
-    (e.ABS_HAT0Y, -1): e.KEY_VOLUMEUP,
-    (e.ABS_HAT0Y, 1): e.KEY_VOLUMEDOWN,
-    (e.ABS_HAT0X, -1): e.KEY_BRIGHTNESSDOWN,
-    (e.ABS_HAT0X, 1): e.KEY_BRIGHTNESSUP,
+    (e.ABS_HAT0Y, -1): e.KEY_UP,
+    (e.ABS_HAT0Y, 1): e.KEY_DOWN,
+    (e.ABS_HAT0X, -1): e.KEY_LEFT,
+    (e.ABS_HAT0X, 1): e.KEY_RIGHT,
 }
 
 
@@ -76,7 +77,8 @@ def run(pad, ui, kb):
     acc_x = acc_y = 0.0
     acc_wv = acc_wh = 0.0   # hi-res wheel accumulators (120 = one notch)
     sent_wv = sent_wh = 0   # hi-res units since last full notch
-    dpad_held = {}          # key -> next repeat time
+    dpad_held = {}          # held repeating key -> next repeat time
+    rz = absinfo.get(e.ABS_RZ)
     x_down = None           # time X went down (undecided tap/hold)
     x_ctrl = False          # X is currently acting as Right Ctrl
 
@@ -103,6 +105,16 @@ def run(pad, ui, kb):
                             tap(kb, e.KEY_ENTER, 1)
                             tap(kb, e.KEY_ENTER, 0)
                         x_down, x_ctrl = None, False
+                    continue
+                if ev.type == e.EV_ABS and ev.code == e.ABS_RZ and rz:
+                    t = (ev.value - rz.min) / (rz.max - rz.min)
+                    if t >= TRIGGER_ON and TRIGGER_KEY not in dpad_held:
+                        promote()  # X held + trigger = Ctrl+Backspace (delete word)
+                        tap(kb, TRIGGER_KEY, 1)
+                        tap(kb, TRIGGER_KEY, 0)
+                        dpad_held[TRIGGER_KEY] = time.monotonic() + REPEAT_DELAY
+                    elif t <= TRIGGER_OFF:
+                        dpad_held.pop(TRIGGER_KEY, None)
                     continue
                 if (ev.type == e.EV_KEY and ev.value == 1) or (
                         ev.type == e.EV_ABS and ev.code in (e.ABS_HAT0X, e.ABS_HAT0Y) and ev.value):
@@ -187,7 +199,7 @@ def main():
     )
     kb = evdev.UInput(
         {e.EV_KEY: sorted(set(
-            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER]
+            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, TRIGGER_KEY]
             # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
             # as a keyboard (seat-user access) and ~/Apps/dictate accepts it as a
             # hotkey source (it wants RIGHTCTRL + KEY_A).
