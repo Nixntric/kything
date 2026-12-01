@@ -1,0 +1,11 @@
+[Unit]
+Description=Padmouse: use a gamepad as mouse and keyboard
+After=graphical-session.target
+
+[Service]
+ExecStart=@APP@/.venv/bin/python @APP@/padmouse.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,2 @@
+# Let the logged-in user create virtual input devices (padmouse's mouse/keys).
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

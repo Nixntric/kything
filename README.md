@@ -1,0 +1,109 @@
+# Padmouse
+
+Use a game controller as a mouse and keyboard on the Linux desktop. Handy
+from the couch, or anywhere a keyboard and mouse are awkward.
+
+It steps aside while a Steam game is running, so the controller goes back to
+being a controller.
+
+## Controls
+
+| Input | Does |
+|---|---|
+| Left stick | Move the pointer (dead zone and fine control near the centre) |
+| Right stick | Scroll, vertically and horizontally (smooth high-resolution scrolling) |
+| A / B | Left click / right click |
+| X | **Tap**: Enter · **Hold**: Right Ctrl |
+| Y | Super (tap to open the overview, or hold with other buttons) |
+| LB / RB | Tab / Space |
+| D-pad | Arrow keys (repeat when held) |
+| Right trigger | Backspace (repeats when held) |
+| Left trigger | Show / hide the on-screen keyboard (GNOME) |
+| Select + Start | Turn Padmouse off / on |
+
+Combos work like a real keyboard: X + right trigger deletes a word, X + D-pad
+jumps a word, Y + LB switches apps.
+
+X holding as **Right Ctrl** makes it work as a push-to-talk key for
+[Dictate](https://github.com/Nixntric/dictate), so you can dictate from the couch too.
+
+## Install
+
+```bash
+git clone https://github.com/Nixntric/padmouse.git ~/Apps/padmouse
+cd ~/Apps/padmouse
+./install.sh
+```
+
+The installer:
+
+1. Creates a Python venv with [`python-evdev`](https://python-evdev.readthedocs.io/).
+2. If your user can't write `/dev/uinput` yet, installs a small udev rule
+   (`/etc/udev/rules.d/60-padmouse-uinput.rules`), asking for your password.
+   Steam and some other apps ship the same rule, so you may already have access.
+3. Installs and starts the `padmouse` systemd user service, so it runs at every login.
+4. On GNOME, installs the bundled screen-keyboard extension (see below).
+   Log out and back in once for GNOME to load it; skip it with `--no-extension`.
+
+Requirements: Linux with systemd, Python 3.10+, and a controller the kernel
+sees as a gamepad. Tested with an 8BitDo Ultimate controller (xpad driver) on
+Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
+
+## How it works
+
+- Padmouse finds the first gamepad (anything with an A button and a left
+  stick), reads it with evdev, and drives two virtual devices through
+  `uinput`: a mouse and a keyboard. It reconnects automatically if the
+  controller is unplugged or turns off.
+- The controller is **not** grabbed. Other apps still see it normally.
+- **Games:** once a second it checks for Steam's game launcher process
+  (`reaper SteamLaunch …`). While a game is running, Padmouse ignores the
+  controller and releases anything it was holding. For games launched outside
+  Steam, use **Select + Start**.
+- The virtual keyboard advertises a standard set of keys (it only ever sends
+  the mapped ones). That makes udev treat it as a real keyboard, so apps that
+  read keyboards directly, like Dictate's hotkey listener, accept it.
+
+### On-screen keyboard extension
+
+`gnome-extension/osk-follow-focus@nick.local` is a small GNOME Shell
+extension (GNOME 46–50) that does two things:
+
+- **Instant show/hide:** it exposes a D-Bus method
+  (`org.nick.OskToggle.Toggle`) that the left trigger calls. GNOME's own
+  keyboard otherwise only appears when an app asks for it, which many apps
+  (browsers, for one) never do. The keyboard stays off at all other times, so
+  it won't pop up on its own.
+- **Right monitor:** GNOME always opens the keyboard on the primary monitor.
+  The extension moves it to the monitor of the window you're working in.
+
+Without the extension, the left trigger falls back to switching GNOME's
+screen-keyboard setting on and off; the keyboard then appears the next time
+you click into a text field.
+
+## Tuning
+
+Constants at the top of `padmouse.py`; run `systemctl --user restart padmouse` after editing:
+
+| Constant | Default | Meaning |
+|---|---|---|
+| `MAX_SPEED` | `1900` | Pointer speed at full tilt (pixels/second) |
+| `DEADZONE` | `0.12` | Stick travel ignored around centre (0–1) |
+| `CURVE` | `2.2` | Higher = finer control for small stick movements |
+| `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
+| `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
+| `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the D-pad and right trigger |
+
+Button mappings are the `BUTTONS`, `KEYS` and `DPAD` tables just below them.
+
+## Uninstall
+
+```bash
+./uninstall.sh
+```
+
+Removes the service, the udev rule and the extension, and leaves this folder.
+
+## Licence
+
+MIT, see `LICENSE`.

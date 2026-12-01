@@ -30,6 +30,9 @@ TRIGGER_ON, TRIGGER_OFF = 0.4, 0.25  # right-trigger press/release thresholds (h
 TRIGGER_KEY = e.KEY_BACKSPACE
 TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 
+# Button codes follow the xpad driver (Xbox-layout pads, incl. 8BitDo in XInput mode):
+# BTN_SOUTH = A, BTN_EAST = B, BTN_NORTH = X, BTN_WEST = Y (the kernel's NORTH/WEST
+# names are swapped relative to the printed labels on these pads).
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
 KEYS = {e.BTN_WEST: e.KEY_LEFTMETA, e.BTN_TR: e.KEY_SPACE, e.BTN_TL: e.KEY_TAB}  # -> keyboard device
 TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl

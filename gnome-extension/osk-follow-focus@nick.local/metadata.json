@@ -1,0 +1,6 @@
+{
+  "uuid": "osk-follow-focus@nick.local",
+  "name": "Screen Keyboard Follows Focus",
+  "description": "Shows the on-screen keyboard on the focused window's monitor, and lets padmouse show/hide it instantly over D-Bus (org.nick.OskToggle).",
+  "shell-version": ["46", "47", "48", "49", "50"]
+}
