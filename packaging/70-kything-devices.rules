@@ -1,4 +1,9 @@
 # Kything: let the logged-in user read (and take over) these Bluetooth devices'
-# input nodes; their mouse nodes are root-only otherwise.
+# input nodes; their mouse/media nodes are root-only otherwise.
 # D06 Pro ring mouse/touchpad
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="D06 Pro*", TAG+="uaccess"
+# Magicsee R1 ring remote
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Magicsee R1*", TAG+="uaccess"
+# its raw HID too: Kything reads the R1's stick-release report there, and test
+# tools (tools/r1_overlay.py) still see it while Kything grabs the input nodes
+SUBSYSTEM=="hidraw", KERNELS=="0005:004C:014C.*", TAG+="uaccess"

@@ -21,7 +21,8 @@ fi
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
 
 RULES=()
-for r in /etc/udev/rules.d/60-kything-uinput.rules /etc/udev/rules.d/70-kything-devices.rules; do
+for r in /etc/udev/rules.d/60-kything-uinput.rules /etc/udev/rules.d/70-kything-devices.rules \
+         /etc/udev/rules.d/70-kything-r1.rules; do
     [ -e "$r" ] && RULES+=("$r")
 done
 [ ${#RULES[@]} -gt 0 ] && pkexec rm -f "${RULES[@]}"
