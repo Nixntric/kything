@@ -1,0 +1,4 @@
+# Kything: let the logged-in user read (and take over) these Bluetooth devices'
+# input nodes; their mouse nodes are root-only otherwise.
+# D06 Pro ring mouse/touchpad
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="D06 Pro*", TAG+="uaccess"

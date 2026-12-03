@@ -32,6 +32,17 @@ else
     [ -w /dev/uinput ] || echo "Still not writable; log out and back in, then re-run."
 fi
 
+bold "Ring device access"
+DEVRULE=/etc/udev/rules.d/70-kything-devices.rules
+if cmp -s packaging/70-kything-devices.rules "$DEVRULE"; then
+    echo "Already installed."
+else
+    echo "Installing a udev rule so Kything can read and take over ring devices like the D06 Pro (asks for your password)."
+    pkexec sh -c "install -m644 '$APP/packaging/70-kything-devices.rules' $DEVRULE &&
+                  udevadm control --reload && udevadm trigger --subsystem-match=input --subsystem-match=hidraw --action=change" ||
+        echo "Skipped: ring devices won't be remapped until this is installed."
+fi
+
 bold "systemd user service"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$UNIT_DIR"

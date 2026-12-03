@@ -31,6 +31,24 @@ left trigger + D-pad jumps a word, + and LB together switch apps.
 X holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
+## D06 Pro ring touchpad
+
+The "D06 Pro" Bluetooth ring (touchpad, scroll wheel, left/right buttons) works
+as a mouse on its own; Kything takes it over to change two things:
+
+| Input | Does |
+|---|---|
+| Push the scroll wheel | **Tap**: Enter · **Press for about half a second**: start Charmspeak dictation (Right Ctrl stays held after you let go) · **Press again** (or click): stop |
+| Touchpad | Pointer, 35% more sensitive (`RING_SPEED`) |
+
+Dictation latches because the ring goes into pairing mode (and disconnects) if
+the wheel is held for 3 seconds. It stops by itself after `RING_LATCH_MAX` (2 minutes).
+Everything else (clicks, scrolling) passes through unchanged. Other ring mice
+can be added by name to `RING_MICE`; `RING_TAP_TIME` sets the tap/hold split.
+
+Several controllers can be connected at once (say, the ring plus a gamepad);
+they all drive the same pointer and keyboard.
+
 ## Install
 
 ```bash
@@ -42,11 +60,12 @@ cd ~/Apps/kything
 The installer:
 
 1. Creates a Python venv with [`python-evdev`](https://python-evdev.readthedocs.io/).
-2. If your user can't write `/dev/uinput` yet, installs a small udev rule
+2. Installs a udev rule for supported ring devices like the D06 Pro (asks for your password; cancel the prompt if you don't own one).
+3. If your user can't write `/dev/uinput` yet, installs a small udev rule
    (`/etc/udev/rules.d/60-kything-uinput.rules`), asking for your password.
    Steam and some other apps ship the same rule, so you may already have access.
-3. Installs and starts the `kything` systemd user service, so it runs at every login.
-4. On GNOME, installs the bundled screen-keyboard extension (see below).
+4. Installs and starts the `kything` systemd user service, so it runs at every login.
+5. On GNOME, installs the bundled screen-keyboard extension (see below).
    Log out and back in once for GNOME to load it; skip it with `--no-extension`.
 
 Requirements: Linux with systemd, Python 3.10+, and a controller the kernel
@@ -55,8 +74,8 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 
 ## How it works
 
-- Kything finds the first gamepad (anything with an A button and a left
-  stick), reads it with evdev, and drives two virtual devices through
+- Kything picks up every gamepad (anything with an A button and a stick),
+  each in its own thread, reads them with evdev, and drives two virtual devices through
   `uinput`: a mouse and a keyboard. It reconnects automatically if the
   controller is unplugged or turns off.
 - The controller is **not** grabbed. Other apps still see it normally.

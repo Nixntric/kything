@@ -10,13 +10,15 @@ right trigger = Backspace, RB = open a terminal running Claude Code.
 D-pad = arrow keys (right trigger and D-pad repeat when held).
 Pauses itself while a Steam game is running; hold - (Select) and press +
 (Start) to toggle it by hand.
-Finds the first connected gamepad and reconnects if it's unplugged.
+Uses every connected gamepad at once (each reconnects if unplugged); ring mice
+like the D06 Pro get a faster pointer and a dictation wheel click (see RING_*).
 The controller is NOT grabbed, so games still see it normally.
 """
 import os
 import select
 import subprocess
 import sys
+import threading
 import time
 
 import evdev
@@ -54,17 +56,56 @@ DPAD = {
 }
 
 
-def find_pad():
+# --- Ring mice (e.g. the "D06 Pro" ring touchpad) ---------------------------------
+# Kything takes over these mice: motion is scaled by RING_SPEED, the wheel click
+# (BTN_MIDDLE) becomes tap = Enter / longer press = start Charmspeak dictation
+# (Right Ctrl, latched: press again to stop),
+# everything else passes through. They're never paused (they're just mice).
+RING_MICE = ("D06 Pro Mouse",)
+RING_SPEED = 1.35      # touchpad/pointer sensitivity multiplier
+RING_TAP_TIME = 0.35   # wheel click released quicker than this = Enter; longer = start dictating
+# The D06 drops into pairing mode (and disconnects) when the wheel is held 3 s, so
+# dictation latches instead of needing a hold: Right Ctrl stays down after release
+# until the next wheel press (or any click, or RING_LATCH_MAX seconds).
+RING_LATCH_MAX = 120.0
+DEBUG_RING = os.environ.get("KYTHING_DEBUG") == "1"   # log ring button events
+
+def find_pads(skip=()):
+    """Every connected gamepad (anything with an A button and a stick) not in skip."""
+    pads = []
     for path in evdev.list_devices():
+        if path in skip:
+            continue
         try:
             d = evdev.InputDevice(path)
         except OSError:
             continue
         caps = d.capabilities()
         if e.BTN_SOUTH in caps.get(e.EV_KEY, []) and e.ABS_X in dict(caps.get(e.EV_ABS, [])):
-            return d
-        d.close()
-    return None
+            pads.append(d)
+        else:
+            d.close()
+    return pads
+
+
+def find_ring_mice(skip=()):
+    mice = []
+    for path in evdev.list_devices():
+        if path in skip:
+            continue
+        try:
+            d = evdev.InputDevice(path)
+        except OSError:
+            continue
+        if d.name in RING_MICE:
+            mice.append(d)
+        else:
+            d.close()
+    return mice
+
+
+class SHARED:
+    manual_off = False   # toggled by - + on a full pad; applies to every controller
 
 
 def norm(v, info):
@@ -158,7 +199,8 @@ def tap(kb, key, value):
 
 def run(pad, ui, kb):
     absinfo = {c: i for c, i in pad.capabilities()[e.EV_ABS]}
-    stick = {c: norm(absinfo[c].value, absinfo[c])
+    # digital sticks (range 0..2) report 0 = full up-left until first moved: start centred
+    stick = {c: norm(absinfo[c].value, absinfo[c]) if absinfo[c].max - absinfo[c].min > 2 else 0.0
              for c in (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY) if c in absinfo}
     acc_x = acc_y = 0.0
     acc_wv = acc_wh = 0.0   # hi-res wheel accumulators (120 = one notch)
@@ -180,7 +222,6 @@ def run(pad, ui, kb):
     select_down = False     # - (Select) held: + (Start) then toggles instead of Super
     select_used = False     # Start was pressed during this Select hold -> no Esc
     start_toggled = False
-    manual_off = False
     in_game = game_running()
     next_game_check = time.monotonic() + 1.0
     was_active = True
@@ -196,7 +237,7 @@ def run(pad, ui, kb):
                         select_down, select_used = True, False
                     elif ev.value == 0:
                         select_down = False
-                        if not select_used and was_active and not manual_off:
+                        if not select_used and was_active and not SHARED.manual_off:
                             promote()
                             tap(kb, SELECT_KEY, 1)
                             tap(kb, SELECT_KEY, 0)
@@ -204,8 +245,8 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_KEY and ev.code == e.BTN_START and ev.value in (0, 1):
                     if ev.value == 1 and select_down:
                         start_toggled = select_used = True
-                        manual_off = not manual_off
-                        notify("Off: controller left alone" if manual_off
+                        SHARED.manual_off = not SHARED.manual_off
+                        notify("Off: controller left alone" if SHARED.manual_off
                                else "On: controller drives the desktop")
                         continue
                     if ev.value == 0 and start_toggled:
@@ -215,7 +256,7 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_ABS and ev.code in stick:
                     stick[ev.code] = norm(ev.value, absinfo[ev.code])
                     continue
-                if not (was_active and not manual_off):
+                if not (was_active and not SHARED.manual_off):
                     continue
                 if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
                     if ev.value == 1:
@@ -292,7 +333,7 @@ def run(pad, ui, kb):
                 in_game = g
                 print("kything:", "game started, pausing" if g else "game ended, resuming",
                       flush=True)
-        active = not manual_off and not in_game
+        active = not SHARED.manual_off and not in_game
         if active != was_active:
             was_active = active
             if not active:
@@ -358,38 +399,129 @@ def run(pad, ui, kb):
             acc_wv = acc_wh = 0.0
 
 
+def run_ring_mouse(dev, ui, kb):
+    """Pass a ring mouse through, faster; wheel click: tap = Enter, longer press =
+    dictate (Right Ctrl latched on until the next wheel press or click)."""
+    dev.grab()   # its own events would otherwise reach the desktop too
+    print(f"kything: using {dev.name} ({dev.path}) as ring mouse", flush=True)
+    acc_x = acc_y = 0.0
+    down_at = None      # wheel click went down at (None = up)
+    latched = None      # Right Ctrl latched on since (None = not dictating)
+    stopping = False    # this wheel press is the one that stopped dictation
+
+    def start():
+        nonlocal latched
+        if latched is None:
+            tap(kb, e.KEY_RIGHTCTRL, 1)
+            latched = time.monotonic()
+
+    def stop():
+        nonlocal latched
+        if latched is not None:
+            tap(kb, e.KEY_RIGHTCTRL, 0)
+            latched = None
+
+    try:
+        while True:
+            now = time.monotonic()
+            due = []
+            if down_at is not None and latched is None and not stopping:
+                due.append(down_at + RING_TAP_TIME)
+            if latched is not None:
+                due.append(latched + RING_LATCH_MAX)
+            r, _, _ = select.select([dev.fd], [], [], max(0.0, min(due) - now) if due else None)
+            now = time.monotonic()
+            if down_at is not None and not stopping and now - down_at >= RING_TAP_TIME:
+                start()      # held long enough: dictating (before the 3 s pairing hold)
+            if latched is not None and now - latched >= RING_LATCH_MAX:
+                stop()
+            if not r:
+                continue
+            for ev in dev.read():
+                if ev.type == e.EV_SYN:
+                    ui.syn()
+                elif ev.type == e.EV_REL and ev.code in (e.REL_X, e.REL_Y):
+                    if ev.code == e.REL_X:
+                        acc_x += ev.value * RING_SPEED
+                        v = int(acc_x)
+                        acc_x -= v
+                    else:
+                        acc_y += ev.value * RING_SPEED
+                        v = int(acc_y)
+                        acc_y -= v
+                    if v:
+                        ui.write(e.EV_REL, ev.code, v)
+                elif ev.type == e.EV_REL:
+                    ui.write(e.EV_REL, ev.code, ev.value)   # wheel, as is
+                elif ev.type == e.EV_KEY and ev.value in (0, 1):
+                    if DEBUG_RING:
+                        print(f"kything-debug: {dev.name} key {ev.code} = {ev.value} "
+                              f"(dictating={latched is not None})", flush=True)
+                    if ev.code == e.BTN_MIDDLE:
+                        if ev.value:
+                            down_at = time.monotonic()
+                            stopping = latched is not None
+                            stop()
+                        elif down_at is not None:
+                            if not stopping and latched is None:
+                                tap(kb, e.KEY_ENTER, 1)   # quick tap
+                                tap(kb, e.KEY_ENTER, 0)
+                            down_at, stopping = None, False
+                    else:
+                        if ev.value:
+                            stop()   # don't turn the click into Ctrl+click
+                        ui.write(e.EV_KEY, ev.code, ev.value)
+    finally:
+        stop()
+
+
+def serve(pad, ui, kb):
+    try:
+        if pad.name in RING_MICE:
+            run_ring_mouse(pad, ui, kb)
+        else:
+            run(pad, ui, kb)
+    except OSError:
+        print(f"kything: {pad.name} disconnected", flush=True)
+        release_all(ui, kb)  # don't leave a button stuck down
+    finally:
+        try:
+            pad.close()
+        except OSError:
+            pass
+
+
 def main():
     ui = evdev.UInput(
-        {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+        {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, e.BTN_SIDE, e.BTN_EXTRA],
          e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                     e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES]},
         name="kything virtual mouse",
     )
     kb = evdev.UInput(
         {e.EV_KEY: sorted(set(
-            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, LT_KEY, RT_KEY, SELECT_KEY]
+            list(KEYS.values()) + list(DPAD.values())
+            + [e.KEY_RIGHTCTRL, e.KEY_ENTER, LT_KEY, RT_KEY, SELECT_KEY]
             # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
             # as a keyboard (seat-user access) and Charmspeak (voice typing) accepts it as a
             # hotkey source (it wants RIGHTCTRL + KEY_A).
             + list(range(e.KEY_ESC, e.KEY_D + 1))))},
         name="kything virtual keys",
     )
+    # Every connected controller gets its own thread, so several (e.g. a ring
+    # mouse plus a full gamepad) all work at once; they share one pointer and keyboard.
+    threads = {}   # device path -> thread
     waiting = False
     while True:
-        pad = find_pad()
-        if pad is None:
-            if not waiting:
-                print("kything: waiting for a controller...", flush=True)
-                waiting = True
-            time.sleep(2)
-            continue
-        waiting = False
-        try:
-            run(pad, ui, kb)
-        except OSError:
-            print("kything: controller disconnected", flush=True)
-            release_all(ui, kb)  # don't leave a button stuck down
-            time.sleep(1)
+        threads = {p: t for p, t in threads.items() if t.is_alive()}
+        for pad in find_pads(skip=threads) + find_ring_mice(skip=threads):
+            t = threading.Thread(target=serve, args=(pad, ui, kb), daemon=True)
+            threads[pad.path] = t
+            t.start()
+        if not threads and not waiting:
+            print("kything: waiting for a controller...", flush=True)
+        waiting = not threads
+        time.sleep(2)
 
 
 if __name__ == "__main__":
