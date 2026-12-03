@@ -1,0 +1,5 @@
+# Kything: let the logged-in user read Magicsee R1 ring remotes' input nodes
+# (mouse + media-key nodes are root-only otherwise), so Kything can remap them.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Magicsee R1*", TAG+="uaccess"
+# raw HID too, so test tools (R1 Overlay) still see it while Kything grabs the input nodes
+SUBSYSTEM=="hidraw", KERNELS=="0005:004C:014C.*", TAG+="uaccess"

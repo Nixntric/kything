@@ -32,6 +32,17 @@ else
     [ -w /dev/uinput ] || echo "Still not writable; log out and back in, then re-run."
 fi
 
+bold "Magicsee R1 access"
+R1RULE=/etc/udev/rules.d/70-kything-r1.rules
+if cmp -s packaging/70-kything-r1.rules "$R1RULE"; then
+    echo "Already installed."
+else
+    echo "Installing a udev rule so Kything can read and take over Magicsee R1 remotes (asks for your password)."
+    pkexec sh -c "install -m644 '$APP/packaging/70-kything-r1.rules' $R1RULE &&
+                  udevadm control --reload && udevadm trigger --subsystem-match=input --subsystem-match=hidraw --action=change" ||
+        echo "Skipped: R1 remotes won't work fully until this is installed."
+fi
+
 bold "systemd user service"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$UNIT_DIR"

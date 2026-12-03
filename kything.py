@@ -10,13 +10,15 @@ right trigger = Backspace, RB = open a terminal running Claude Code.
 D-pad = arrow keys (right trigger and D-pad repeat when held).
 Pauses itself while a Steam game is running; hold - (Select) and press +
 (Start) to toggle it by hand.
-Finds the first connected gamepad and reconnects if it's unplugged.
+Uses every connected gamepad at once (each reconnects if unplugged); a Magicsee
+R1 ring remote gets its own layout (see R1_* below).
 The controller is NOT grabbed, so games still see it normally.
 """
 import os
 import select
 import subprocess
 import sys
+import threading
 import time
 
 import evdev
@@ -54,17 +56,64 @@ DPAD = {
 }
 
 
-def find_pad():
+# --- Magicsee R1 (ring remote) -------------------------------------------------
+# It has modes (hold the side button + a letter). Both of these work; Kything
+# tells them apart from what the remote sends and grabs its mouse/media nodes so
+# its own pointer jumps and volume keys don't reach the desktop.
+#   Mouse mode (side + D): stick = 28 px jumps ~10/s on its "Mouse" node (8-way),
+#     A = BTN_SOUTH, B = BTN_EAST (real holds), C/D = volume up/down and
+#     trigger/bumper = left/right click (press+release arrive together: no holds).
+#   Gamepad mode (side + B): stick = 2-bit ABS_X/Y (0..2, 8-way),
+#     A = BTN_Y + BTN_TR2, B = BTN_A, C = BTN_X + BTN_TL2, D = BTN_B,
+#     trigger = BTN_TL, bumper = BTN_TR (all real holds).
+# The side button is only the mode key and sends nothing.
+R1_GAMEPAD_MAP = {e.BTN_TR2: "A", e.BTN_SOUTH: "B", e.BTN_TL2: "C", e.BTN_EAST: "D",
+                  e.BTN_TL: "trigger", e.BTN_TR: "bumper"}
+R1_GAMEPAD_ONLY = {e.BTN_TR2, e.BTN_TL2, e.BTN_TL, e.BTN_TR, e.BTN_NORTH, e.BTN_WEST}
+R1_MOUSEMODE_PAD = {e.BTN_SOUTH: "A", e.BTN_EAST: "B"}
+R1_MOUSEMODE_OTHER = {e.BTN_LEFT: "trigger", e.BTN_RIGHT: "bumper",
+                      e.KEY_VOLUMEUP: "C", e.KEY_VOLUMEDOWN: "D"}
+# what each R1 control does
+R1_BUTTONS = {"bumper": e.BTN_LEFT, "trigger": e.BTN_RIGHT}   # -> mouse device
+R1_KEYS = {"A": e.KEY_SPACE}
+R1_TAP_HOLD = "B"    # tap = Enter, hold = Right Ctrl (Charmspeak push-to-talk), like X on the pad
+R1_REPEAT = {"D": e.KEY_BACKSPACE}   # (repeats only in gamepad mode: mouse mode has no holds)
+R1_OSK = "C"                         # show/hide the on-screen keyboard
+R1_MIN_SPEED = 650.0   # pixels/second when the stick is first pushed (it's on/off, no tilt)
+R1_MAX_SPEED = 2300.0  # ...reached after holding for R1_RAMP_TIME
+R1_RAMP_TIME = 0.3     # seconds
+R1_RAMP_CURVE = 1.0    # 1 = even speed-up; >1 = stays slow longer
+R1_STEER = 0.12        # seconds to swing to a new direction: turns curve instead of snapping
+R1_STEP_HOLD = 0.15    # mouse mode: a direction counts as held this long after its last jump
+                       # (jumps come every ~0.1 s). Only a fallback: letting go of the stick
+                       # sends an all-zero report (raw HID only; evdev drops it) that stops
+                       # the pointer at once.
+
+def find_pads(skip=()):
+    """Every connected gamepad (anything with an A button and a stick) not in skip."""
+    pads = []
     for path in evdev.list_devices():
+        if path in skip:
+            continue
         try:
             d = evdev.InputDevice(path)
         except OSError:
             continue
         caps = d.capabilities()
         if e.BTN_SOUTH in caps.get(e.EV_KEY, []) and e.ABS_X in dict(caps.get(e.EV_ABS, [])):
-            return d
-        d.close()
-    return None
+            pads.append(d)
+        else:
+            d.close()
+    return pads
+
+
+def is_r1(pad):
+    """Magicsee R1 ring remote, in its gamepad mode (hold side button + B)."""
+    return pad.name.startswith("Magicsee R1")
+
+
+class SHARED:
+    manual_off = False   # toggled by - + on a full pad; applies to every controller
 
 
 def norm(v, info):
@@ -146,7 +195,7 @@ def release_all(ui, kb):
     for b in BUTTONS.values():
         ui.write(e.EV_KEY, b, 0)
     ui.syn()
-    for k in list(KEYS.values()) + [e.KEY_RIGHTCTRL, LT_KEY, RT_KEY, SELECT_KEY]:
+    for k in list(KEYS.values()) + list(R1_KEYS.values()) + list(R1_REPEAT.values()) + [e.KEY_RIGHTCTRL, LT_KEY, RT_KEY, SELECT_KEY]:
         kb.write(e.EV_KEY, k, 0)
     kb.syn()
 
@@ -158,7 +207,8 @@ def tap(kb, key, value):
 
 def run(pad, ui, kb):
     absinfo = {c: i for c, i in pad.capabilities()[e.EV_ABS]}
-    stick = {c: norm(absinfo[c].value, absinfo[c])
+    # digital sticks (range 0..2) report 0 = full up-left until first moved: start centred
+    stick = {c: norm(absinfo[c].value, absinfo[c]) if absinfo[c].max - absinfo[c].min > 2 else 0.0
              for c in (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY) if c in absinfo}
     acc_x = acc_y = 0.0
     acc_wv = acc_wh = 0.0   # hi-res wheel accumulators (120 = one notch)
@@ -180,7 +230,6 @@ def run(pad, ui, kb):
     select_down = False     # - (Select) held: + (Start) then toggles instead of Super
     select_used = False     # Start was pressed during this Select hold -> no Esc
     start_toggled = False
-    manual_off = False
     in_game = game_running()
     next_game_check = time.monotonic() + 1.0
     was_active = True
@@ -196,7 +245,7 @@ def run(pad, ui, kb):
                         select_down, select_used = True, False
                     elif ev.value == 0:
                         select_down = False
-                        if not select_used and was_active and not manual_off:
+                        if not select_used and was_active and not SHARED.manual_off:
                             promote()
                             tap(kb, SELECT_KEY, 1)
                             tap(kb, SELECT_KEY, 0)
@@ -204,8 +253,8 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_KEY and ev.code == e.BTN_START and ev.value in (0, 1):
                     if ev.value == 1 and select_down:
                         start_toggled = select_used = True
-                        manual_off = not manual_off
-                        notify("Off: controller left alone" if manual_off
+                        SHARED.manual_off = not SHARED.manual_off
+                        notify("Off: controller left alone" if SHARED.manual_off
                                else "On: controller drives the desktop")
                         continue
                     if ev.value == 0 and start_toggled:
@@ -215,7 +264,7 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_ABS and ev.code in stick:
                     stick[ev.code] = norm(ev.value, absinfo[ev.code])
                     continue
-                if not (was_active and not manual_off):
+                if not (was_active and not SHARED.manual_off):
                     continue
                 if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
                     if ev.value == 1:
@@ -292,7 +341,7 @@ def run(pad, ui, kb):
                 in_game = g
                 print("kything:", "game started, pausing" if g else "game ended, resuming",
                       flush=True)
-        active = not manual_off and not in_game
+        active = not SHARED.manual_off and not in_game
         if active != was_active:
             was_active = active
             if not active:
@@ -358,6 +407,266 @@ def run(pad, ui, kb):
             acc_wv = acc_wh = 0.0
 
 
+def r1_siblings(pad):
+    """The R1's other input nodes (Mouse, Consumer Control, Keyboard): same BT address."""
+    found = []
+    for path in evdev.list_devices():
+        if path == pad.path:
+            continue
+        try:
+            d = evdev.InputDevice(path)
+        except OSError:
+            continue
+        if pad.uniq and d.uniq == pad.uniq and d.name.startswith("Magicsee R1"):
+            found.append(d)
+        else:
+            d.close()
+    return found
+
+
+def r1_hidraw(pad):
+    """Open the R1's raw HID node (for its release report), or None."""
+    for node in os.listdir("/sys/class/hidraw"):
+        try:
+            with open(f"/sys/class/hidraw/{node}/device/uevent") as f:
+                info = f.read()
+        except OSError:
+            continue
+        if pad.uniq and f"HID_UNIQ={pad.uniq}\n" in info:
+            try:
+                return os.open(f"/dev/{node}", os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as err:
+                print(f"kything: can't read R1 raw HID ({err}); install the udev rule",
+                      flush=True)
+    return None
+
+
+def run_r1(pad, ui, kb):
+    """Magicsee R1 in mouse or gamepad mode (see the R1_* notes at the top): the
+    8-way stick drives a smooth pointer that speeds up the longer it's held."""
+    devs = {pad.fd: pad}
+    sib_paths = set()
+    next_sib_scan = 0.0
+    mode = "mouse"          # guess until the remote gives itself away
+    pad_sx = pad_sy = 0     # gamepad-mode stick, -1/0/1 (starts centred)
+    steps = {}              # mouse mode: (axis, sign) -> time of the last jump
+    held_since = None       # when the stick left centre
+    vx = vy = 0.0           # current pointer velocity (px/s), eased toward the stick
+    acc_x = acc_y = 0.0
+    repeat = {}             # key -> next repeat time
+    th_down = None          # time B went down (undecided tap/hold)
+    th_ctrl = False         # B is currently acting as Right Ctrl
+    in_game = game_running()
+    next_game_check = time.monotonic() + 1.0
+    was_active = True
+    dt = 1.0 / RATE
+    last = time.monotonic()
+    hid = r1_hidraw(pad)    # raw reports: motion + the release report evdev hides
+    print(f"kything: using {pad.name} ({pad.path}, {pad.uniq}) as R1"
+          + ("" if hid is not None else " (no raw HID: stops by timeout)"), flush=True)
+
+    def promote():
+        """B held long enough, or used with another input -> it's Ctrl."""
+        nonlocal th_ctrl
+        if th_down is not None and not th_ctrl:
+            tap(kb, e.KEY_RIGHTCTRL, 1)
+            th_ctrl = True
+
+    def press(name, value):
+        nonlocal th_down, th_ctrl
+        if name == R1_TAP_HOLD:
+            if value:
+                th_down, th_ctrl = time.monotonic(), False
+            elif th_down is not None:
+                if th_ctrl:
+                    tap(kb, e.KEY_RIGHTCTRL, 0)
+                else:
+                    tap(kb, e.KEY_ENTER, 1)
+                    tap(kb, e.KEY_ENTER, 0)
+                th_down, th_ctrl = None, False
+            return
+        if value:
+            promote()
+        if name == R1_OSK:
+            if value:
+                toggle_osk()
+        elif name in R1_BUTTONS:
+            ui.write(e.EV_KEY, R1_BUTTONS[name], value)
+            ui.syn()
+        elif name in R1_KEYS:
+            tap(kb, R1_KEYS[name], value)
+        elif name in R1_REPEAT:
+            key = R1_REPEAT[name]
+            if value:
+                tap(kb, key, 1)
+                tap(kb, key, 0)
+                repeat[key] = time.monotonic() + REPEAT_DELAY
+            else:
+                repeat.pop(key, None)
+
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= next_sib_scan:   # the other nodes can appear a moment after the pad
+                next_sib_scan = now + 2.0
+                for d in r1_siblings(pad):
+                    if d.path in sib_paths:
+                        d.close()
+                        continue
+                    sib_paths.add(d.path)
+                    if d.name.endswith(("Mouse", "Consumer Control")):
+                        try:
+                            d.grab()   # keep its jumps/volume keys off the desktop
+                        except OSError as err:
+                            print(f"kything: couldn't grab {d.name}: {err}", flush=True)
+                    devs[d.fd] = d
+            r, _, _ = select.select(list(devs) + ([hid] if hid is not None else []), [], [], dt)
+            active = was_active
+            for fd in r:
+                if fd == hid:
+                    try:
+                        rep = os.read(hid, 64)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        os.close(hid)
+                        hid = None
+                        continue
+                    if len(rep) >= 4 and rep[0] == 1:   # mouse report: buttons, x, y
+                        mode = "mouse"
+                        t = time.monotonic()
+                        x = rep[2] - 256 if rep[2] > 127 else rep[2]
+                        y = rep[3] - 256 if rep[3] > 127 else rep[3]
+                        if not (rep[1] or x or y):
+                            steps.clear()       # stick let go: stop now
+                        for code, v in ((e.REL_X, x), (e.REL_Y, y)):
+                            if v:
+                                sign = 1 if v > 0 else -1
+                                steps[(code, sign)] = t
+                                steps.pop((code, -sign), None)
+                    continue
+                d = devs[fd]
+                try:
+                    events = list(d.read())
+                except OSError:
+                    if d is pad:
+                        raise
+                    del devs[fd]           # a sibling went away; rescan later
+                    sib_paths.discard(d.path)
+                    continue
+                for ev in events:
+                    if d is pad:
+                        if ev.type == e.EV_ABS and ev.code in (e.ABS_X, e.ABS_Y):
+                            mode = "gamepad"
+                            if ev.code == e.ABS_X:
+                                pad_sx = ev.value - 1   # 0/1/2 -> -1/0/1
+                            else:
+                                pad_sy = ev.value - 1
+                            continue
+                        if ev.type != e.EV_KEY or ev.value not in (0, 1):
+                            continue
+                        if ev.code in R1_GAMEPAD_ONLY:
+                            mode = "gamepad"
+                        name = (R1_GAMEPAD_MAP if mode == "gamepad"
+                                else R1_MOUSEMODE_PAD).get(ev.code)
+                    else:
+                        if ev.type == e.EV_REL and ev.code in (e.REL_X, e.REL_Y) and ev.value:
+                            mode = "mouse"
+                            if hid is not None:
+                                continue        # raw HID already has it
+                            steps[(ev.code, 1 if ev.value > 0 else -1)] = time.monotonic()
+                            steps.pop((ev.code, -1 if ev.value > 0 else 1), None)
+                            continue
+                        if ev.type != e.EV_KEY or ev.value not in (0, 1):
+                            continue
+                        name = R1_MOUSEMODE_OTHER.get(ev.code)
+                        if name:
+                            mode = "mouse"
+                    if name and active:
+                        press(name, ev.value)
+            now = time.monotonic()
+            if now >= next_game_check:
+                next_game_check = now + 1.0
+                in_game = game_running()
+            active = not SHARED.manual_off and not in_game
+            if active != was_active:
+                was_active = active
+                if not active:
+                    release_all(ui, kb)
+                    repeat.clear()
+                    th_down, th_ctrl = None, False
+                acc_x = acc_y = vx = vy = 0.0
+            if not active:
+                last = now
+                continue
+            if th_down is not None and now - th_down >= TAP_TIME:
+                promote()
+            for key, due in list(repeat.items()):
+                if now >= due:
+                    tap(kb, key, 1)
+                    tap(kb, key, 0)
+                    repeat[key] = now + REPEAT_EVERY
+            if now - last < dt:
+                continue
+            step, last = now - last, now
+            if mode == "gamepad":
+                sx, sy = pad_sx, pad_sy
+            else:
+                def axis(code):
+                    for sign in (1, -1):
+                        t = steps.get((code, sign))
+                        if t is not None and now - t < R1_STEP_HOLD:
+                            return sign
+                    return 0
+                sx, sy = axis(e.REL_X), axis(e.REL_Y)
+            if sx or sy:
+                if held_since is None:
+                    held_since = now
+                ramp = min(1.0, (now - held_since) / R1_RAMP_TIME) ** R1_RAMP_CURVE
+                speed = R1_MIN_SPEED + (R1_MAX_SPEED - R1_MIN_SPEED) * ramp
+                n = (2 ** 0.5 if sx and sy else 1.0)
+                tx, ty = sx / n * speed, sy / n * speed   # target velocity
+                if not (vx or vy):
+                    vx, vy = tx * 0.5, ty * 0.5           # start moving at once
+                a = min(1.0, step / R1_STEER)             # ease toward the target
+                vx += (tx - vx) * a
+                vy += (ty - vy) * a
+                acc_x += vx * step
+                acc_y += vy * step
+                mx, my = int(acc_x), int(acc_y)
+                acc_x -= mx
+                acc_y -= my
+                if mx or my:
+                    ui.write(e.EV_REL, e.REL_X, mx)
+                    ui.write(e.EV_REL, e.REL_Y, my)
+                    ui.syn()
+            else:
+                held_since = None
+                acc_x = acc_y = vx = vy = 0.0   # stop dead when let go
+    finally:
+        if hid is not None:
+            os.close(hid)
+        for d in devs.values():
+            if d is not pad:
+                try:
+                    d.close()   # also releases the grab
+                except OSError:
+                    pass
+
+
+def serve(pad, ui, kb):
+    try:
+        (run_r1 if is_r1(pad) else run)(pad, ui, kb)
+    except OSError:
+        print(f"kything: {pad.name} disconnected", flush=True)
+        release_all(ui, kb)  # don't leave a button stuck down
+    finally:
+        try:
+            pad.close()
+        except OSError:
+            pass
+
+
 def main():
     ui = evdev.UInput(
         {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
@@ -367,29 +676,29 @@ def main():
     )
     kb = evdev.UInput(
         {e.EV_KEY: sorted(set(
-            list(KEYS.values()) + list(DPAD.values()) + [e.KEY_RIGHTCTRL, e.KEY_ENTER, LT_KEY, RT_KEY, SELECT_KEY]
+            list(KEYS.values()) + list(DPAD.values()) + list(R1_KEYS.values())
+            + list(R1_REPEAT.values())
+            + [e.KEY_RIGHTCTRL, e.KEY_ENTER, LT_KEY, RT_KEY, SELECT_KEY]
             # Advertise (never sent) the basic keyboard block ESC..D so udev tags this
             # as a keyboard (seat-user access) and Charmspeak (voice typing) accepts it as a
             # hotkey source (it wants RIGHTCTRL + KEY_A).
             + list(range(e.KEY_ESC, e.KEY_D + 1))))},
         name="kything virtual keys",
     )
+    # Every connected controller gets its own thread, so several (e.g. two R1s
+    # plus a full gamepad) all work at once; they share one pointer and keyboard.
+    threads = {}   # device path -> thread
     waiting = False
     while True:
-        pad = find_pad()
-        if pad is None:
-            if not waiting:
-                print("kything: waiting for a controller...", flush=True)
-                waiting = True
-            time.sleep(2)
-            continue
-        waiting = False
-        try:
-            run(pad, ui, kb)
-        except OSError:
-            print("kything: controller disconnected", flush=True)
-            release_all(ui, kb)  # don't leave a button stuck down
-            time.sleep(1)
+        threads = {p: t for p, t in threads.items() if t.is_alive()}
+        for pad in find_pads(skip=threads):
+            t = threading.Thread(target=serve, args=(pad, ui, kb), daemon=True)
+            threads[pad.path] = t
+            t.start()
+        if not threads and not waiting:
+            print("kything: waiting for a controller...", flush=True)
+        waiting = not threads
+        time.sleep(2)
 
 
 if __name__ == "__main__":

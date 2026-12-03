@@ -31,6 +31,41 @@ left trigger + D-pad jumps a word, + and LB together switch apps.
 X holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
+## Magicsee R1 ring remote
+
+The Magicsee R1 (a one-hand Bluetooth remote with a stick, A/B/C/D, a trigger
+and a bumper) gets its own layout. It works in two of its modes; switch with the
+side button held:
+
+- **Mouse mode (side + D), recommended.** Kything takes over the remote's own
+  pointer and volume keys and replaces them with smooth movement. The R1 sends
+  C, D, trigger and bumper as instant taps here, so **dragging with the bumper
+  and holding D to repeat don't work**.
+- **Gamepad mode (side + B).** Every button can be held, so dragging and
+  repeat work; diagonals are harder to hit.
+
+| Input | Does |
+|---|---|
+| Joystick | Move the pointer. The R1's stick only reports 8 directions (no tilt, in any mode), so the pointer speeds up over the first third of a second you hold it and changing direction curves smoothly instead of snapping |
+| Bumper / trigger | Left click / right click |
+| A | Space |
+| B | **Tap**: Enter · **Hold**: Right Ctrl (push-to-talk for Charmspeak dictation) |
+| C | Show / hide the on-screen keyboard |
+| D | Backspace (repeats when held, gamepad mode only) |
+| Side button | Nothing (it's the R1's mode key) |
+
+The installer adds `/etc/udev/rules.d/70-kything-r1.rules`, which lets your user
+read the R1's mouse and media-key devices so Kything can take them over.
+
+**Testing an R1:** `python3 tools/r1_overlay.py` opens a window that lights up
+whatever you press on up to two R1s and shows which mode each is in (it needs
+GTK 4 and PyGObject, which GNOME already has). It also works as an OBS overlay:
+add it as a Window Capture with a Luma Key, or press **G** for a green
+background and use a Chroma Key. **Q** closes it.
+
+Several controllers can be connected at once (two R1s, or an R1 plus a
+gamepad); they all drive the same pointer and keyboard.
+
 ## Install
 
 ```bash
@@ -42,11 +77,12 @@ cd ~/Apps/kything
 The installer:
 
 1. Creates a Python venv with [`python-evdev`](https://python-evdev.readthedocs.io/).
-2. If your user can't write `/dev/uinput` yet, installs a small udev rule
+2. Installs the Magicsee R1 udev rule (asks for your password; cancel the prompt if you don't own an R1).
+3. If your user can't write `/dev/uinput` yet, installs a small udev rule
    (`/etc/udev/rules.d/60-kything-uinput.rules`), asking for your password.
    Steam and some other apps ship the same rule, so you may already have access.
-3. Installs and starts the `kything` systemd user service, so it runs at every login.
-4. On GNOME, installs the bundled screen-keyboard extension (see below).
+4. Installs and starts the `kything` systemd user service, so it runs at every login.
+5. On GNOME, installs the bundled screen-keyboard extension (see below).
    Log out and back in once for GNOME to load it; skip it with `--no-extension`.
 
 Requirements: Linux with systemd, Python 3.10+, and a controller the kernel
@@ -55,8 +91,8 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 
 ## How it works
 
-- Kything finds the first gamepad (anything with an A button and a left
-  stick), reads it with evdev, and drives two virtual devices through
+- Kything picks up every gamepad (anything with an A button and a stick),
+  each in its own thread, reads them with evdev, and drives two virtual devices through
   `uinput`: a mouse and a keyboard. It reconnects automatically if the
   controller is unplugged or turns off.
 - The controller is **not** grabbed. Other apps still see it normally.
@@ -97,6 +133,9 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
 | `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
 | `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the right trigger and the D-pad |
+
+For the R1: `R1_MIN_SPEED`, `R1_MAX_SPEED`, `R1_RAMP_TIME`, `R1_RAMP_CURVE`, `R1_STEER` and `R1_STEP_HOLD` (a fallback: the pointer normally stops on the R1's own release report) set the
+pointer speed-up and smoothing, and `R1_BUTTONS`, `R1_KEYS`, `R1_REPEAT` and `R1_OSK`/`R1_TAP_HOLD` its buttons.
 
 Button mappings are the `BUTTONS`, `KEYS`, `REPEAT_BUTTONS` and `DPAD` tables just below
 them, plus `TAP_HOLD` for the Enter/Ctrl button, `LT_KEY`/`RT_KEY` for the triggers,
