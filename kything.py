@@ -17,6 +17,7 @@ The controller is NOT grabbed, so games still see it normally.
 """
 import os
 import select
+import shlex
 import subprocess
 import sys
 import threading
@@ -47,7 +48,11 @@ TAP_HOLD = e.BTN_NORTH  # X: tap = Enter, hold = Right Ctrl
 SELECT_KEY = e.KEY_ESC  # - (Select): sent on release, unless used for the toggle combo
 OSK_BUTTON = e.BTN_THUMBL  # L3: show/hide the screen keyboard
 MACRO_BUTTON = e.BTN_TR    # RB: open a terminal running Claude Code
-MACRO_CMD = ["gnome-terminal", "--window", "--", "bash", "-ic", "claude; exec bash"]
+# claude_autotrust.py runs `claude` and answers its "trust this folder?" prompt (asked
+# every time in the home folder) with Yes, so the window lands at the question box.
+AUTOTRUST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "claude_autotrust.py")
+MACRO_CMD = ["gnome-terminal", "--window", "--", "bash", "-ic",
+             f"python3 {shlex.quote(AUTOTRUST)}; exec bash"]
 # (hat axis, direction) -> key
 DPAD = {
     (e.ABS_HAT0Y, -1): e.KEY_UP,
@@ -96,8 +101,10 @@ R1_STEP_HOLD = 0.15    # mouse mode: a direction counts as held this long after 
 # (Right Ctrl, latched: press again to stop),
 # everything else passes through. They're never paused (they're just mice).
 RING_MICE = ("D06 Pro Mouse",)
-RING_SPEED = 1.35      # touchpad/pointer sensitivity multiplier
+RING_SPEED = 2.7       # touchpad/pointer sensitivity multiplier
 RING_TAP_TIME = 0.35   # wheel click released quicker than this = Enter; longer = start dictating
+RING_DOUBLE_TIME = 0.3 # two quick wheel clicks this close = open a Claude terminal (the
+                       # single-click Enter waits this long to make sure it's not a double)
 # The D06 drops into pairing mode (and disconnects) when the wheel is held 3 s, so
 # dictation latches instead of needing a hold: Right Ctrl stays down after release
 # until the next wheel press (or any click, or RING_LATCH_MAX seconds).
@@ -686,18 +693,30 @@ def run_r1(pad, ui, kb):
 
 
 def run_ring_mouse(dev, ui, kb):
-    """Pass a ring mouse through, faster; wheel click: tap = Enter, longer press =
-    dictate (Right Ctrl latched on until the next wheel press or click)."""
+    """Pass a ring mouse through, faster; wheel click: tap = Enter, double tap =
+    Claude terminal, longer press = dictate (Right Ctrl latched on until the next
+    wheel press or click)."""
     dev.grab()   # its own events would otherwise reach the desktop too
     print(f"kything: using {dev.name} ({dev.path}) as ring mouse", flush=True)
     acc_x = acc_y = 0.0
     down_at = None      # wheel click went down at (None = up)
     latched = None      # Right Ctrl latched on since (None = not dictating)
     stopping = False    # this wheel press is the one that stopped dictation
+    pending = None      # a quick wheel tap's Enter waits here (release time) for a 2nd tap
+    second = False      # this wheel press came soon enough to make a double tap
+
+    def flush():
+        """Send a waiting single-tap Enter now."""
+        nonlocal pending
+        if pending is not None:
+            pending = None
+            tap(kb, e.KEY_ENTER, 1)
+            tap(kb, e.KEY_ENTER, 0)
 
     def start():
         nonlocal latched
         if latched is None:
+            flush()   # a 2nd press held down = Enter, then dictate
             tap(kb, e.KEY_RIGHTCTRL, 1)
             latched = time.monotonic()
 
@@ -715,12 +734,16 @@ def run_ring_mouse(dev, ui, kb):
                 due.append(down_at + RING_TAP_TIME)
             if latched is not None:
                 due.append(latched + RING_LATCH_MAX)
+            if pending is not None and not second:
+                due.append(pending + RING_DOUBLE_TIME)
             r, _, _ = select.select([dev.fd], [], [], max(0.0, min(due) - now) if due else None)
             now = time.monotonic()
             if down_at is not None and not stopping and now - down_at >= RING_TAP_TIME:
                 start()      # held long enough: dictating (before the 3 s pairing hold)
             if latched is not None and now - latched >= RING_LATCH_MAX:
                 stop()
+            if pending is not None and not second and now - pending >= RING_DOUBLE_TIME:
+                flush()      # no second tap came: it was a plain Enter
             if not r:
                 continue
             for ev in dev.read():
@@ -748,17 +771,26 @@ def run_ring_mouse(dev, ui, kb):
                             down_at = time.monotonic()
                             stopping = latched is not None
                             stop()
+                            second = (pending is not None and not stopping
+                                      and down_at - pending < RING_DOUBLE_TIME)
                         elif down_at is not None:
-                            if not stopping and latched is None:
-                                tap(kb, e.KEY_ENTER, 1)   # quick tap
-                                tap(kb, e.KEY_ENTER, 0)
-                            down_at, stopping = None, False
+                            if not stopping and latched is None:   # quick tap
+                                if second:
+                                    pending = None
+                                    print("kything: ring double click -> Claude terminal", flush=True)
+                                    run_macro()
+                                else:
+                                    flush()
+                                    pending = time.monotonic()
+                            down_at, stopping, second = None, False, False
                     else:
                         if ev.value:
                             stop()   # don't turn the click into Ctrl+click
+                            flush()  # keep Enter before the click
                         ui.write(e.EV_KEY, ev.code, ev.value)
     finally:
         stop()
+        flush()
 
 
 def serve(pad, ui, kb):
