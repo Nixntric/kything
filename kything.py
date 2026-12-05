@@ -15,6 +15,7 @@ R1 ring remote gets its own layout (see R1_* below), and ring mice like the
 D06 Pro get a faster pointer and a dictation wheel click (see RING_*).
 The controller is NOT grabbed, so games still see it normally.
 """
+import math
 import os
 import select
 import shlex
@@ -101,7 +102,14 @@ R1_STEP_HOLD = 0.15    # mouse mode: a direction counts as held this long after 
 # (Right Ctrl, latched: press again to stop),
 # everything else passes through. They're never paused (they're just mice).
 RING_MICE = ("D06 Pro Mouse",)
-RING_SPEED = 2.7       # touchpad/pointer sensitivity multiplier
+RING_SPEED = 2.7       # touchpad/pointer sensitivity multiplier for fast swipes
+# Precision: slow finger movement gets a lower multiplier so you can land on small
+# targets (at 2.7x every touchpad count is ~3 px, so slow approaches overshoot).
+# Below RING_SLOW_BELOW counts/s the multiplier is RING_SLOW_GAIN; above
+# RING_FAST_ABOVE it's RING_SPEED; smooth blend in between.
+RING_SLOW_GAIN = 1.4
+RING_SLOW_BELOW = 250.0
+RING_FAST_ABOVE = 1500.0
 RING_TAP_TIME = 0.35   # wheel click released quicker than this = Enter; longer = start dictating
 RING_DOUBLE_TIME = 0.3 # two quick wheel clicks this close = open a Claude terminal (the
                        # single-click Enter waits this long to make sure it's not a double)
@@ -699,6 +707,9 @@ def run_ring_mouse(dev, ui, kb):
     dev.grab()   # its own events would otherwise reach the desktop too
     print(f"kything: using {dev.name} ({dev.path}) as ring mouse", flush=True)
     acc_x = acc_y = 0.0
+    fx = fy = 0         # this frame's raw motion
+    speed = 0.0         # smoothed finger speed, counts/s
+    last_frame = time.monotonic()
     down_at = None      # wheel click went down at (None = up)
     latched = None      # Right Ctrl latched on since (None = not dictating)
     stopping = False    # this wheel press is the one that stopped dictation
@@ -748,18 +759,35 @@ def run_ring_mouse(dev, ui, kb):
                 continue
             for ev in dev.read():
                 if ev.type == e.EV_SYN:
+                    if fx or fy:
+                        t = time.monotonic()
+                        dt = min(max(t - last_frame, 0.005), 0.05)
+                        last_frame = t
+                        inst = math.hypot(fx, fy) / dt
+                        # new swipe after a pause starts from its own speed
+                        speed = inst if dt >= 0.05 else 0.7 * speed + 0.3 * inst
+                        k = min(max((speed - RING_SLOW_BELOW)
+                                    / (RING_FAST_ABOVE - RING_SLOW_BELOW), 0.0), 1.0)
+                        k = k * k * (3 - 2 * k)   # smoothstep
+                        gain = RING_SLOW_GAIN + (RING_SPEED - RING_SLOW_GAIN) * k
+                        acc_x += fx * gain
+                        acc_y += fy * gain
+                        vx, vy = int(acc_x), int(acc_y)
+                        acc_x -= vx
+                        acc_y -= vy
+                        if vx:
+                            ui.write(e.EV_REL, e.REL_X, vx)
+                        if vy:
+                            ui.write(e.EV_REL, e.REL_Y, vy)
+                        if DEBUG_RING:
+                            print(f"kything-debug: move {fx:+d},{fy:+d} dt={dt*1000:.0f}ms "
+                                  f"speed={speed:.0f} gain={gain:.2f}", flush=True)
+                        fx = fy = 0
                     ui.syn()
-                elif ev.type == e.EV_REL and ev.code in (e.REL_X, e.REL_Y):
-                    if ev.code == e.REL_X:
-                        acc_x += ev.value * RING_SPEED
-                        v = int(acc_x)
-                        acc_x -= v
-                    else:
-                        acc_y += ev.value * RING_SPEED
-                        v = int(acc_y)
-                        acc_y -= v
-                    if v:
-                        ui.write(e.EV_REL, ev.code, v)
+                elif ev.type == e.EV_REL and ev.code == e.REL_X:
+                    fx += ev.value
+                elif ev.type == e.EV_REL and ev.code == e.REL_Y:
+                    fy += ev.value
                 elif ev.type == e.EV_REL:
                     ui.write(e.EV_REL, ev.code, ev.value)   # wheel, as is
                 elif ev.type == e.EV_KEY and ev.value in (0, 1):
