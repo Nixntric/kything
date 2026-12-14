@@ -41,6 +41,11 @@ TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 # Button codes follow the xpad driver (Xbox-layout pads, incl. 8BitDo in XInput mode):
 # BTN_SOUTH = A, BTN_EAST = B, BTN_NORTH = X, BTN_WEST = Y (the kernel's NORTH/WEST
 # names are swapped relative to the printed labels on these pads).
+# Pads in Switch mode (hid-nintendo, vendor 057e, e.g. the 8BitDo reporting as "Pro
+# Controller") label by position instead (top = BTN_NORTH, left = BTN_WEST) and have
+# digital ZL/ZR (BTN_TL2/BTN_TR2) instead of analog ABS_Z/ABS_RZ; run() translates
+# them to the xpad codes above so the same physical buttons keep the same bindings.
+NINTENDO_VENDOR = 0x057e
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
 KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}
 REPEAT_BUTTONS = {}  # button -> key, held = key repeat
@@ -223,6 +228,16 @@ def run(pad, ui, kb):
     dpad_held = {}          # held repeating key -> next repeat time
     rz = absinfo.get(e.ABS_RZ)
     lz = absinfo.get(e.ABS_Z)
+    keycaps = set(pad.capabilities().get(e.EV_KEY, []))
+    swap_xy = pad.info.vendor == NINTENDO_VENDOR
+    xy_swap = {e.BTN_NORTH: e.BTN_WEST, e.BTN_WEST: e.BTN_NORTH} if swap_xy else {}
+    digital_triggers = {}   # digital ZL/ZR -> fake 0..1 trigger axis
+    if lz is None and e.BTN_TL2 in keycaps:
+        lz = evdev.AbsInfo(0, 0, 1, 0, 0, 0)
+        digital_triggers[e.BTN_TL2] = e.ABS_Z
+    if rz is None and e.BTN_TR2 in keycaps:
+        rz = evdev.AbsInfo(0, 0, 1, 0, 0, 0)
+        digital_triggers[e.BTN_TR2] = e.ABS_RZ
     lt_down = False
     rt_down = False
     th_down = None           # time X went down (undecided tap/hold)
@@ -247,6 +262,13 @@ def run(pad, ui, kb):
         r, _, _ = select.select([pad.fd], [], [], dt)
         if r:
             for ev in pad.read():
+                if ev.type == e.EV_KEY:
+                    if ev.code in digital_triggers:
+                        if ev.value == 2:
+                            continue
+                        ev.type, ev.code = e.EV_ABS, digital_triggers[ev.code]
+                    elif ev.code in xy_swap:
+                        ev.code = xy_swap[ev.code]
                 if ev.type == e.EV_KEY and ev.code == e.BTN_SELECT:
                     if ev.value == 1:
                         select_down, select_used = True, False
