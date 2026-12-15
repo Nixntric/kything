@@ -37,8 +37,9 @@ DEVRULE=/etc/udev/rules.d/70-kything-devices.rules
 if cmp -s packaging/70-kything-devices.rules "$DEVRULE"; then
     echo "Already installed."
 else
-    echo "Installing a udev rule so Kything can read and take over ring devices like the D06 Pro (asks for your password)."
-    pkexec sh -c "install -m644 '$APP/packaging/70-kything-devices.rules' $DEVRULE &&
+    echo "Installing a udev rule so Kything can read and take over ring devices like the D06 Pro and Magicsee R1 (asks for your password)."
+    pkexec sh -c "rm -f /etc/udev/rules.d/70-kything-r1.rules &&
+                  install -m644 '$APP/packaging/70-kything-devices.rules' $DEVRULE &&
                   udevadm control --reload && udevadm trigger --subsystem-match=input --subsystem-match=hidraw --action=change" ||
         echo "Skipped: ring devices won't be remapped until this is installed."
 fi
