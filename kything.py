@@ -47,6 +47,7 @@ TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 # digital ZL/ZR (BTN_TL2/BTN_TR2) instead of analog ABS_Z/ABS_RZ; run() translates
 # them to the xpad codes above so the same physical buttons keep the same bindings.
 NINTENDO_VENDOR = 0x057e
+STEAM_VENDOR = 0x28de      # Valve: Steam Input's virtual gamepads
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
 KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}
 REPEAT_BUTTONS = {}  # button -> key, held = key repeat
@@ -102,7 +103,12 @@ def find_pads(skip=()):
         except OSError:
             continue
         caps = d.capabilities()
-        if e.BTN_SOUTH in caps.get(e.EV_KEY, []) and e.ABS_X in dict(caps.get(e.EV_ABS, [])):
+        # Steam Input's own virtual pads ("Microsoft X-Box 360 pad N", Valve vendor id,
+        # no phys) just mirror a real pad we already read: driving the desktop from both
+        # doubled every stick movement and made - + toggle twice (= not at all)
+        steam_virtual = d.info.vendor == STEAM_VENDOR and not d.phys
+        if (not steam_virtual and e.BTN_SOUTH in caps.get(e.EV_KEY, [])
+                and e.ABS_X in dict(caps.get(e.EV_ABS, []))):
             pads.append(d)
         else:
             d.close()
@@ -290,6 +296,8 @@ def run(pad, ui, kb):
                         start_toggled = select_used = True
                         if in_game:
                             SHARED.game_on = not SHARED.game_on
+                            print("kything: - + during game ->",
+                                  "desktop" if SHARED.game_on else "game", flush=True)
                             notify("On during game: controller drives the desktop too"
                                    if SHARED.game_on else "Off: the game has the controller")
                         else:
