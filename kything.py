@@ -9,7 +9,8 @@ GNOME's on-screen keyboard, left trigger = Left Ctrl (held while pulled),
 right trigger = Backspace, RB = open a terminal running Claude Code.
 D-pad = arrow keys (right trigger and D-pad repeat when held).
 Pauses itself while a Steam game is running; hold - (Select) and press +
-(Start) to toggle it by hand.
+(Start) to toggle it by hand (during a game this turns it back on until the game
+ends, e.g. to switch windows).
 Uses every connected gamepad at once (each reconnects if unplugged); ring mice
 like the D06 Pro get a faster pointer and a dictation wheel click (see RING_*).
 The controller is NOT grabbed, so games still see it normally.
@@ -126,6 +127,11 @@ def find_ring_mice(skip=()):
 
 class SHARED:
     manual_off = False   # toggled by - + on a full pad; applies to every controller
+    game_on = False      # - + during a Steam game: drive the desktop anyway (until it ends)
+
+
+def kything_active(in_game):
+    return SHARED.game_on if in_game else not SHARED.manual_off
 
 
 def norm(v, info):
@@ -274,7 +280,7 @@ def run(pad, ui, kb):
                         select_down, select_used = True, False
                     elif ev.value == 0:
                         select_down = False
-                        if not select_used and was_active and not SHARED.manual_off:
+                        if not select_used and was_active and kything_active(in_game):
                             promote()
                             tap(kb, SELECT_KEY, 1)
                             tap(kb, SELECT_KEY, 0)
@@ -282,9 +288,14 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_KEY and ev.code == e.BTN_START and ev.value in (0, 1):
                     if ev.value == 1 and select_down:
                         start_toggled = select_used = True
-                        SHARED.manual_off = not SHARED.manual_off
-                        notify("Off: controller left alone" if SHARED.manual_off
-                               else "On: controller drives the desktop")
+                        if in_game:
+                            SHARED.game_on = not SHARED.game_on
+                            notify("On during game: controller drives the desktop too"
+                                   if SHARED.game_on else "Off: the game has the controller")
+                        else:
+                            SHARED.manual_off = not SHARED.manual_off
+                            notify("Off: controller left alone" if SHARED.manual_off
+                                   else "On: controller drives the desktop")
                         continue
                     if ev.value == 0 and start_toggled:
                         start_toggled = False
@@ -293,7 +304,7 @@ def run(pad, ui, kb):
                 if ev.type == e.EV_ABS and ev.code in stick:
                     stick[ev.code] = norm(ev.value, absinfo[ev.code])
                     continue
-                if not (was_active and not SHARED.manual_off):
+                if not (was_active and kything_active(in_game)):
                     continue
                 if ev.type == e.EV_KEY and ev.code == TAP_HOLD and ev.value in (0, 1):
                     if ev.value == 1:
@@ -368,9 +379,10 @@ def run(pad, ui, kb):
             g = game_running()
             if g != in_game:
                 in_game = g
+                SHARED.game_on = False   # each game starts paused
                 print("kything:", "game started, pausing" if g else "game ended, resuming",
                       flush=True)
-        active = not SHARED.manual_off and not in_game
+        active = kything_active(in_game)
         if active != was_active:
             was_active = active
             if not active:

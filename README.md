@@ -23,7 +23,7 @@ being a controller.
 | Left trigger | Left Ctrl (held while pulled) |
 | Right trigger | Backspace (repeats when held) |
 | Click left stick (L3) | Show / hide the on-screen keyboard (GNOME) |
-| Hold − (Select), press + (Start) | Turn Kything off / on (no Esc is sent) |
+| Hold − (Select), press + (Start) | Turn Kything off / on (no Esc is sent); during a Steam game, turns it on until the game ends |
 
 Combos work like a real keyboard: left trigger + right trigger deletes a word,
 left trigger + D-pad jumps a word, + and LB together switch apps.
@@ -81,8 +81,10 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 - The controller is **not** grabbed. Other apps still see it normally.
 - **Games:** once a second it checks for Steam's game launcher process
   (`reaper SteamLaunch …`). While a game is running, Kything ignores the
-  controller and releases anything it was holding. For games launched outside
-  Steam, hold **−** and press **+**.
+  controller and releases anything it was holding. To use the desktop during a
+  game anyway (switch windows, click something), hold **−** and press **+**; do
+  it again to give the controller back. The next game starts paused again. For
+  games launched outside Steam, the same combo turns Kything off by hand.
 - The virtual keyboard advertises a standard set of keys (it only ever sends
   the mapped ones). That makes udev treat it as a real keyboard, so apps that
   read keyboards directly, like Charmspeak's hotkey listener, accept it.
