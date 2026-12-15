@@ -557,11 +557,65 @@ def run_ring_mouse(dev, ui, kb):
         flush()
 
 
+def pad_hidraw(pad):
+    """Path of the raw HID node of the same HID device as pad, or None."""
+    event = os.path.basename(pad.path)
+    try:
+        nodes = os.listdir(f"/sys/class/input/{event}/device/device/hidraw")
+    except OSError:
+        return None
+    return f"/dev/{nodes[0]}" if nodes else None
+
+
+# hid-nintendo only reads full-mode input reports (id 0x30). It asks the pad to switch
+# when it connects, but that request sometimes times out ("timeout waiting for input
+# report" in the kernel log): the pad then stays in simple HID mode (id 0x3f reports),
+# the driver drops all of it, and the evdev node stays silent although it's "connected".
+# Output report 0x01: counter, neutral rumble, subcommand 0x03 (set input mode) = 0x30.
+SWITCH_FULL_MODE = bytes([0x01, 0x00, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40,
+                          0x03, 0x30])
+SWITCH_CHECK_EVERY = 3.0   # seconds between checks (first one after the driver's setup)
+
+
+def switch_mode_watchdog(pad):
+    """Thread: keep a Switch-mode pad in full report mode for as long as it's connected."""
+    path = pad_hidraw(pad)
+    if path is None:
+        return
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as err:
+        print(f"kything: can't open {path} to check the pad's report mode ({err})",
+              flush=True)
+        return
+    try:
+        while True:
+            time.sleep(SWITCH_CHECK_EVERY)
+            while select.select([fd], [], [], 0)[0]:   # drop what queued while asleep
+                os.read(fd, 64)
+            seen = set()
+            end = time.monotonic() + 0.25
+            while time.monotonic() < end:
+                if select.select([fd], [], [], 0.05)[0]:
+                    seen.add(os.read(fd, 64)[:1])
+            if b"\x3f" in seen and b"\x30" not in seen:
+                print(f"kything: {pad.name} stuck in simple HID mode, switching it to "
+                      "full mode", flush=True)
+                os.write(fd, SWITCH_FULL_MODE)
+    except OSError:
+        pass   # pad gone
+    finally:
+        os.close(fd)
+
+
 def serve(pad, ui, kb):
     try:
         if pad.name in RING_MICE:
             run_ring_mouse(pad, ui, kb)
         else:
+            if pad.info.vendor == NINTENDO_VENDOR:
+                threading.Thread(target=switch_mode_watchdog, args=(pad,),
+                                 daemon=True).start()
             run(pad, ui, kb)
     except OSError:
         print(f"kything: {pad.name} disconnected", flush=True)
