@@ -31,6 +31,11 @@ DEADZONE = 0.12      # fraction of full stick throw ignored around centre
 MAX_SPEED = 1900.0   # pixels/second at full deflection
 CURVE = 2.2          # >1 = finer control near centre
 RATE = 125           # pointer updates per second
+# Magnetic pointer: flick the left stick (out and back quickly) to jump to the nearest
+# clickable thing in that direction; push and hold still moves the pointer freely.
+MAGNET = True
+FLICK_TIME = 0.2     # stick back at centre within this long (s) = a flick
+FLICK_MIN = 0.55     # ... and it went at least this far out (small nudges stay nudges)
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
 REPEAT_DELAY = 0.4   # D-pad/trigger hold before repeating (s)
 REPEAT_EVERY = 0.06  # D-pad/trigger repeat interval (s)
@@ -47,6 +52,14 @@ TAP_TIME = 0.22     # X released quicker than this (and alone) = Enter
 # digital ZL/ZR (BTN_TL2/BTN_TR2) instead of analog ABS_Z/ABS_RZ; run() translates
 # them to the xpad codes above so the same physical buttons keep the same bindings.
 NINTENDO_VENDOR = 0x057e
+# 8BitDo Ultimate Bluetooth over its 2.4G dongle in D-Input mode (receiver beta 1.02,
+# hold - and B): the right stick is Z/RZ and the triggers are BRAKE/GAS, so without this
+# a centred right stick reads as a half-pulled trigger. The face buttons are numbered by
+# label (bottom = BTN_EAST, right = BTN_SOUTH). Paddles: left BTN_Z, right BTN_C.
+DINPUT_IDS = {(0x2dc8, 0x6007), (0x2dc8, 0x6012)}   # 6012: Ultimate 2, or the Ultimate's dongle with the motion patch
+DINPUT_AXES = {e.ABS_Z: e.ABS_RX, e.ABS_RZ: e.ABS_RY, e.ABS_BRAKE: e.ABS_Z, e.ABS_GAS: e.ABS_RZ}
+DINPUT_BUTTONS = {e.BTN_SOUTH: e.BTN_EAST, e.BTN_EAST: e.BTN_SOUTH,
+                  e.BTN_NORTH: e.BTN_WEST, e.BTN_WEST: e.BTN_NORTH}
 STEAM_VENDOR = 0x28de      # Valve: Steam Input's virtual gamepads
 BUTTONS = {e.BTN_SOUTH: e.BTN_LEFT, e.BTN_EAST: e.BTN_RIGHT}   # -> mouse device
 KEYS = {e.BTN_WEST: e.KEY_SPACE, e.BTN_START: e.KEY_LEFTMETA, e.BTN_TL: e.KEY_TAB}
@@ -140,6 +153,37 @@ def kything_active(in_game):
     return SHARED.game_on if in_game else not SHARED.manual_off
 
 
+class MagnetHelper:
+    """magnet.py, run with the system python (it needs PyGObject for AT-SPI). One per
+    Kything process, shared by every pad; restarted if it dies."""
+    SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "magnet.py")
+
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def python():
+        # .venv-magnet (system site packages + onnxruntime) also runs the screenshot
+        # detector; without it, plain system python3 does the accessibility part alone
+        venv = os.path.join(os.path.dirname(MagnetHelper.SCRIPT), ".venv-magnet", "bin", "python")
+        return venv if os.path.exists(venv) else "/usr/bin/python3"
+
+    def send(self, line):
+        with self.lock:
+            try:
+                if self.proc is None or self.proc.poll() is not None:
+                    self.proc = subprocess.Popen([self.python(), self.SCRIPT],
+                                                 stdin=subprocess.PIPE, text=True, bufsize=1)
+                self.proc.stdin.write(line + "\n")
+            except OSError as err:
+                print(f"kything: magnet helper: {err}", flush=True)
+                self.proc = None
+
+
+MAGNET_HELPER = MagnetHelper()
+
+
 def norm(v, info):
     mid = (info.max + info.min) / 2
     half = (info.max - info.min) / 2
@@ -230,7 +274,9 @@ def tap(kb, key, value):
 
 
 def run(pad, ui, kb):
-    absinfo = {c: i for c, i in pad.capabilities()[e.EV_ABS]}
+    dinput = (pad.info.vendor, pad.info.product) in DINPUT_IDS
+    axis_map = DINPUT_AXES if dinput else {}
+    absinfo = {axis_map.get(c, c): i for c, i in pad.capabilities()[e.EV_ABS]}
     # digital sticks (range 0..2) report 0 = full up-left until first moved: start centred
     stick = {c: norm(absinfo[c].value, absinfo[c]) if absinfo[c].max - absinfo[c].min > 2 else 0.0
              for c in (e.ABS_X, e.ABS_Y, e.ABS_RX, e.ABS_RY) if c in absinfo}
@@ -243,6 +289,8 @@ def run(pad, ui, kb):
     keycaps = set(pad.capabilities().get(e.EV_KEY, []))
     swap_xy = pad.info.vendor == NINTENDO_VENDOR
     xy_swap = {e.BTN_NORTH: e.BTN_WEST, e.BTN_WEST: e.BTN_NORTH} if swap_xy else {}
+    if dinput:
+        xy_swap = DINPUT_BUTTONS
     digital_triggers = {}   # digital ZL/ZR -> fake 0..1 trigger axis
     if lz is None and e.BTN_TL2 in keycaps:
         lz = evdev.AbsInfo(0, 0, 1, 0, 0, 0)
@@ -269,6 +317,8 @@ def run(pad, ui, kb):
     was_active = True
     dt = 1.0 / RATE
     last = time.monotonic()
+    flick_t0 = None          # when the left stick left the centre
+    flick_peak = (0.0, 0.0)  # furthest it got since then
     print(f"kything: using {pad.name} ({pad.path})", flush=True)
     while True:
         r, _, _ = select.select([pad.fd], [], [], dt)
@@ -281,6 +331,8 @@ def run(pad, ui, kb):
                         ev.type, ev.code = e.EV_ABS, digital_triggers[ev.code]
                     elif ev.code in xy_swap:
                         ev.code = xy_swap[ev.code]
+                elif ev.type == e.EV_ABS:
+                    ev.code = axis_map.get(ev.code, ev.code)
                 if ev.type == e.EV_KEY and ev.code == e.BTN_SELECT:
                     if ev.value == 1:
                         select_down, select_used = True, False
@@ -413,6 +465,19 @@ def run(pad, ui, kb):
             continue
         step = now - last
         last = now
+        if MAGNET:
+            sx, sy = stick[e.ABS_X], stick[e.ABS_Y]
+            mag = math.hypot(sx, sy)
+            if mag > DEADZONE:
+                if flick_t0 is None:
+                    flick_t0, flick_peak = now, (sx, sy)
+                    MAGNET_HELPER.send("start")
+                elif mag > math.hypot(*flick_peak):
+                    flick_peak = (sx, sy)
+            elif flick_t0 is not None:
+                if now - flick_t0 <= FLICK_TIME and math.hypot(*flick_peak) >= FLICK_MIN:
+                    MAGNET_HELPER.send(f"flick {flick_peak[0]:.3f} {flick_peak[1]:.3f}")
+                flick_t0 = None
         vx, vy = shape(stick[e.ABS_X], stick[e.ABS_Y])
         if vx or vy:
             acc_x += vx * MAX_SPEED * step

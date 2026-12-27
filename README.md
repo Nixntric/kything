@@ -10,7 +10,7 @@ being a controller.
 
 | Input | Does |
 |---|---|
-| Left stick | Move the pointer (dead zone and fine control near the centre) |
+| Left stick | **Push and hold**: move the pointer (dead zone and fine control near the centre) · **Flick** (out and straight back): jump to the nearest clickable thing that way ([magnetic pointer](#magnetic-pointer)) |
 | Right stick | Scroll, vertically and horizontally (smooth high-resolution scrolling) |
 | A / B | Left click / right click |
 | X | **Tap**: Enter · **Hold**: Right Ctrl |
@@ -30,6 +30,40 @@ left trigger + D-pad jumps a word, + and LB together switch apps.
 
 X holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
+
+## Magnetic pointer
+
+Flick the left stick (push it most of the way and let it spring back, in under
+0.2 s) and the pointer jumps to the nearest button, link, text field, tab or
+icon in that direction, with a brief blue outline so you can see where it
+landed. Holding the stick still moves the pointer freely, and small nudges stay
+small nudges.
+
+Where the targets come from:
+
+1. **The accessibility tree** of the focused window (AT-SPI), plus GNOME's top
+   bar and dock. Exact, and fast (a few hundredths of a second). GTK, Qt and
+   GNOME apps report their contents out of the box. **Chromium-based browsers
+   and Electron apps** (Brave, Chrome, Signal, VS Code...) only do so when
+   started with `--force-renderer-accessibility`, for example by adding it to
+   the `Exec=` lines of a copy of their `.desktop` file in
+   `~/.local/share/applications`.
+2. **A screenshot**, when the window reports fewer than three targets (games,
+   canvas apps, Chromium without the flag). Microsoft's
+   [OmniParser v2](https://huggingface.co/microsoft/OmniParser-v2.0) detector,
+   a small YOLO model trained to box clickable regions, runs on the CPU
+   (about 0.3 to 0.7 s for a 4K window). The model is AGPL-3.0 and is not part
+   of this repo: `install.sh` downloads it (80 MB) unless you pass
+   `--no-vision`.
+
+The focused window's position, the pointer, the jump and the screenshot go
+through the bundled GNOME extension, because on Wayland only the shell knows
+where windows are. Turn the whole feature off with `MAGNET = False`.
+
+## Controller overlay
+
+`python3 tools/controller_overlay/overlay.py` shows a live 3D controller in a window, for OBS or for
+testing a pad ([details](tools/controller_overlay/README.md)).
 
 ## D06 Pro ring touchpad
 
@@ -60,12 +94,15 @@ cd ~/Apps/kything
 The installer:
 
 1. Creates a Python venv with [`python-evdev`](https://python-evdev.readthedocs.io/).
+   For the [magnetic pointer](#magnetic-pointer), turns on GNOME's accessibility
+   support, creates a second venv (`.venv-magnet`, with onnxruntime) and
+   downloads the screenshot detector (skip with `--no-vision`).
 2. Installs a udev rule for supported ring devices like the D06 Pro (asks for your password; cancel the prompt if you don't own one).
 3. If your user can't write `/dev/uinput` yet, installs a small udev rule
    (`/etc/udev/rules.d/60-kything-uinput.rules`), asking for your password.
    Steam and some other apps ship the same rule, so you may already have access.
 4. Installs and starts the `kything` systemd user service, so it runs at every login.
-5. On GNOME, installs the bundled screen-keyboard extension (see below).
+5. On GNOME, installs the bundled extension (screen keyboard and magnetic pointer, see below).
    Log out and back in once for GNOME to load it; skip it with `--no-extension`.
 
 Requirements: Linux with systemd, Python 3.10+, and a controller the kernel
@@ -92,7 +129,8 @@ Ubuntu with GNOME on Wayland. Any Xbox-layout pad should work.
 ### On-screen keyboard extension
 
 `gnome-extension/osk-follow-focus@nick.local` is a small GNOME Shell
-extension (GNOME 46–50) that does two things:
+extension (GNOME 46–50). Besides the [magnetic pointer's](#magnetic-pointer)
+D-Bus service (`org.nick.KythingMagnet`, in `magnet.js`), it does two things:
 
 - **Instant show/hide:** it exposes a D-Bus method
   (`org.nick.OskToggle.Toggle`) that clicking the left stick calls. GNOME's own
@@ -118,6 +156,11 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
 | `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
 | `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the right trigger and the D-pad |
+| `MAGNET` | `True` | Flicking the left stick jumps to the nearest clickable thing |
+| `FLICK_TIME`, `FLICK_MIN` | `0.2`, `0.55` | A flick: back at centre within this long (s), after going at least this far out (0–1) |
+
+How targets are picked (`CONE`, `SIDE_WEIGHT`) is tuned at the top of `magnet.py`,
+and the detector's thresholds at the top of `vision.py`.
 
 Button mappings are the `BUTTONS`, `KEYS`, `REPEAT_BUTTONS` and `DPAD` tables just below
 them, plus `TAP_HOLD` for the Enter/Ctrl button, `LT_KEY`/`RT_KEY` for the triggers,
@@ -129,7 +172,8 @@ them, plus `TAP_HOLD` for the Enter/Ctrl button, `LT_KEY`/`RT_KEY` for the trigg
 ./uninstall.sh
 ```
 
-Removes the service, the udev rule and the extension, and leaves this folder.
+Removes the service, the udev rule, the extension and the downloaded detector
+model, and leaves this folder.
 
 ## Licence
 

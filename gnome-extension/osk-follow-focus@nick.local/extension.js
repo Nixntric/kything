@@ -3,6 +3,8 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {Magnet} from './magnet.js';
+
 // 1. When a text field asks for the OSK, GNOME's Keyboard.open() never updates
 //    Main.layoutManager.keyboardIndex, so the keyboard stays on the primary
 //    monitor. Keep that index pointed at the focused window's monitor.
@@ -10,6 +12,9 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 //    (used by ~/Apps/kything on L2). The a11y "screen keyboard" setting is
 //    only switched on while the keyboard is showing, so it never pops up on
 //    its own; when it hides (for any reason) the setting goes back off.
+// 3. D-Bus org.nick.KythingMagnet (magnet.js): focused-window geometry, pointer
+//    position/warp, a target highlight and screenshots for Kything's magnetic
+//    pointer.
 const IFACE = `<node><interface name="org.nick.OskToggle">
   <method name="Toggle"/>
   <method name="Show"/>
@@ -30,9 +35,12 @@ export default class OskFollowFocus extends Extension {
         this._dbus.export(Gio.DBus.session, '/org/nick/OskToggle');
         this._owner = Gio.bus_own_name(Gio.BusType.SESSION, 'org.nick.OskToggle',
             Gio.BusNameOwnerFlags.REPLACE, null, null, null);
+        this._magnet = new Magnet();
     }
 
     disable() {
+        this._magnet?.destroy();
+        this._magnet = null;
         global.display.disconnect(this._displayId);
         Main.layoutManager.disconnect(this._monitorsId);
         Main.keyboard.disconnect(this._kbdId);

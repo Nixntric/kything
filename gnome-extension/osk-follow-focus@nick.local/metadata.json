@@ -1,6 +1,6 @@
 {
   "uuid": "osk-follow-focus@nick.local",
   "name": "Screen Keyboard Follows Focus",
-  "description": "Shows the on-screen keyboard on the focused window's monitor, and lets kything show/hide it instantly over D-Bus (org.nick.OskToggle).",
+  "description": "Shows the on-screen keyboard on the focused window's monitor, and lets kything show/hide it instantly over D-Bus (org.nick.OskToggle). Also gives kything's magnetic pointer the focused window's position, pointer warping and screenshots (org.nick.KythingMagnet).",
   "shell-version": ["46", "47", "48", "49", "50"]
 }

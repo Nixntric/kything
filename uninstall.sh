@@ -19,6 +19,7 @@ if sys.argv[1] in cur:
 PY
 fi
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/kything/models"
 
 RULES=()
 for r in /etc/udev/rules.d/60-kything-uinput.rules /etc/udev/rules.d/70-kything-devices.rules; do
