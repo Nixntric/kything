@@ -10,7 +10,7 @@ being a controller.
 
 | Input | Does |
 |---|---|
-| Left stick | **Push and hold**: move the pointer (dead zone and fine control near the centre) · **Flick** (out and straight back): jump to the nearest clickable thing that way ([magnetic pointer](#magnetic-pointer)) |
+| Left stick | **Push and hold**: move the pointer (dead zone and fine control near the centre) · **Flick** (out and straight back), if turned on: jump to the nearest clickable thing that way ([magnetic pointer](#magnetic-pointer)) |
 | Right stick | Scroll, vertically and horizontally (smooth high-resolution scrolling) |
 | A / B | Left click / right click |
 | X | **Tap**: Enter · **Hold**: Right Ctrl |
@@ -32,6 +32,9 @@ X holding as **Right Ctrl** makes it work as a push-to-talk key for
 [Charmspeak](https://github.com/Nixntric/charmspeak), so you can dictate from the couch too.
 
 ## Magnetic pointer
+
+Off by default. To turn it on, set `MAGNET = True` near the top of `kything.py`
+and run `systemctl --user restart kything`.
 
 Flick the left stick (push it most of the way and let it spring back, in under
 0.2 s) and the pointer jumps to the nearest button, link, text field, tab or
@@ -58,7 +61,7 @@ Where the targets come from:
 
 The focused window's position, the pointer, the jump and the screenshot go
 through the bundled GNOME extension, because on Wayland only the shell knows
-where windows are. Turn the whole feature off with `MAGNET = False`.
+where windows are.
 
 ## Controller overlay
 
@@ -156,7 +159,7 @@ Constants at the top of `kything.py`; run `systemctl --user restart kything` aft
 | `SCROLL_SPEED` | `18` | Scroll notches/second at full tilt |
 | `TAP_TIME` | `0.22` | X released faster than this = Enter, otherwise Ctrl (seconds) |
 | `REPEAT_DELAY`, `REPEAT_EVERY` | `0.4`, `0.06` | Key repeat for the right trigger and the D-pad |
-| `MAGNET` | `True` | Flicking the left stick jumps to the nearest clickable thing |
+| `MAGNET` | `False` | Flicking the left stick jumps to the nearest clickable thing |
 | `FLICK_TIME`, `FLICK_MIN` | `0.2`, `0.55` | A flick: back at centre within this long (s), after going at least this far out (0–1) |
 
 How targets are picked (`CONE`, `SIDE_WEIGHT`) is tuned at the top of `magnet.py`,

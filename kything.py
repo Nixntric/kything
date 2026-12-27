@@ -33,7 +33,8 @@ CURVE = 2.2          # >1 = finer control near centre
 RATE = 125           # pointer updates per second
 # Magnetic pointer: flick the left stick (out and back quickly) to jump to the nearest
 # clickable thing in that direction; push and hold still moves the pointer freely.
-MAGNET = True
+# Off by default: set to True to turn it on.
+MAGNET = False
 FLICK_TIME = 0.2     # stick back at centre within this long (s) = a flick
 FLICK_MIN = 0.55     # ... and it went at least this far out (small nudges stay nudges)
 SCROLL_SPEED = 18.0  # wheel notches/second at full right-stick deflection
